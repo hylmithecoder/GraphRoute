@@ -71,6 +71,29 @@ function defaultRoutes() {
   return [1, 2, 3, 4, 5].map((n) => blankRoute(n));
 }
 
+function clearCurrentOriginCookies() {
+  const cookieNames = document.cookie
+    .split(';')
+    .map((cookie) => cookie.split('=')[0].trim())
+    .filter(Boolean);
+  const paths = new Set(['/']);
+  const segments = window.location.pathname.split('/').filter(Boolean);
+  let path = '';
+
+  segments.forEach((segment) => {
+    path += `/${segment}`;
+    paths.add(path);
+    paths.add(`${path}/`);
+  });
+
+  cookieNames.forEach((name) => {
+    paths.forEach((cookiePath) => {
+      document.cookie = `${name}=; Max-Age=0; path=${cookiePath}; SameSite=Lax`;
+      document.cookie = `${name}=; Max-Age=0; path=${cookiePath}; domain=${window.location.hostname}; SameSite=Lax`;
+    });
+  });
+}
+
 export function graphApp() {
   let locationSearchController = null;
   let locationSearchTimer = null;
@@ -96,6 +119,8 @@ export function graphApp() {
     locationRequestId: 0,
     draggedVertexId: null,
     vertexDropTargetId: null,
+    draggedRouteId: null,
+    routeDropTargetId: null,
 
     // ------------------------------------------------------------ computed
     get activeRoute() {
@@ -180,6 +205,28 @@ export function graphApp() {
       this._toastTimer = setTimeout(() => {
         this.toast = null;
       }, 2400);
+    },
+
+    showGuide() {
+      window.alert([
+        '📖 PANDUAN SINGKAT GRAPHROUTE STUDIO',
+        '',
+        '1. KELOLA RUTE (P1 - Pn)',
+        '   • Klik [+ Rute] untuk menambah alternatif jalur.',
+        '   • Klik ikon salin untuk menduplikasi rute.',
+        '   • Seret ikon titik enam (⋮⋮) untuk mengurutkan ulang rute.',
+        '',
+        '2. TAMBAH & ATUR SIMPUL (V)',
+        '   • Klik di peta, cari nama jalan, atau tempel koordinat (lat, lng).',
+        '   • Geser pin di peta untuk menyesuaikan lokasi; jarak rute akan diperbarui.',
+        '   • Gunakan [sisip] atau seret simpul di sidebar untuk mengubah urutannya.',
+        '',
+        '3. SCREENSHOT LAPORAN BERSIH',
+        '   • Pilih [Fokus 1 Rute], [Light (Cetak)], lalu [Clean Mode].',
+        '',
+        '4. SALIN NOTASI & BACKUP',
+        '   • Salin tabel Markdown/LaTeX atau Export JSON untuk menyimpan data.',
+      ].join('\n'));
     },
 
     onLocationInput(value) {
@@ -330,6 +377,43 @@ export function graphApp() {
       this.showToast(`${route.shortName} ditambahkan`);
     },
 
+    resetApp() {
+      const confirmed = window.confirm(
+        'Reset GraphRoute Studio? Semua rute dan data tersimpan di browser ini akan dihapus.'
+      );
+      if (!confirmed) return;
+
+      clearTimeout(locationSearchTimer);
+      if (locationSearchController) {
+        locationSearchController.abort();
+        locationSearchController = null;
+      }
+
+      this.routes.forEach((route) => destroyRouteLayers(route.id));
+      this.routes = defaultRoutes();
+      this.activeRouteId = this.routes[0].id;
+      this.filterMode = 'single';
+      this.mapStyle = 'dark';
+      this.cleanMode = false;
+      this.notationView = 'markdown';
+      this.locationQuery = '';
+      this.locationSuggestions = [];
+      this.locationLoading = false;
+      this.locationError = '';
+      this.locationSuggestionsOpen = false;
+      this.highlightedLocationIndex = 0;
+      this.locationRequestId += 1;
+      this.importError = null;
+
+      localStorage.clear();
+      clearCurrentOriginCookies();
+      setMapStyle('dark');
+      flyTo(MEDAN_CENTER, DEFAULT_ZOOM);
+      this.renderActiveLayers();
+      invalidateSize();
+      this.showToast('Semua rute dan data lokal telah direset');
+    },
+
     duplicateRoute(routeId) {
       const source = this.routes.find((route) => route.id === routeId);
       if (!source) return;
@@ -457,6 +541,45 @@ export function graphApp() {
       this.recomputeAndRender(routeId);
     },
 
+    startRouteDrag(routeId, event) {
+      this.draggedRouteId = routeId;
+      if (event?.dataTransfer) {
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', routeId);
+      }
+    },
+
+    setRouteDropTarget(routeId) {
+      if (this.draggedRouteId && this.draggedRouteId !== routeId) {
+        this.routeDropTargetId = routeId;
+      }
+    },
+
+    finishRouteDrag() {
+      this.draggedRouteId = null;
+      this.routeDropTargetId = null;
+    },
+
+    reorderRoute(fromId, toId) {
+      this.finishRouteDrag();
+      if (!fromId || !toId || fromId === toId) return;
+
+      const fromIndex = this.routes.findIndex((r) => r.id === fromId);
+      const toIndex = this.routes.findIndex((r) => r.id === toId);
+      if (fromIndex === -1 || toIndex === -1) return;
+
+      // Pindahkan posisi rute di dalam array
+      const [movedRoute] = this.routes.splice(fromIndex, 1);
+      this.routes.splice(toIndex, 0, movedRoute);
+
+      // Perbarui penomoran otomatis P1, P2, P3... sesuai urutan baru
+      this.routes.forEach((route, idx) => {
+        route.shortName = `P${idx + 1}`;
+      });
+
+      this.saveState();
+    },
+
     removeVertex(routeId, vertexId) {
       const route = this.routes.find((r) => r.id === routeId);
       if (!route) return;
@@ -497,6 +620,10 @@ export function graphApp() {
       this.persist();
       this.renderActiveLayers(); // immediate redraw with straight-line fallback geometry
       await this.recomputeEdges(routeId);
+    },
+
+    async recomputeImportedRoutes() {
+      await Promise.all(this.routes.map((route) => this.recomputeAndRender(route.id)));
     },
 
     async recomputeEdges(routeId) {
@@ -605,7 +732,7 @@ export function graphApp() {
           setMapStyle(this.mapStyle);
         }
 
-        this.renderActiveLayers();
+        await this.recomputeImportedRoutes();
         this.persist();
         this.showToast('Konfigurasi graf berhasil diimpor');
       } catch (err) {
