@@ -94,6 +94,8 @@ export function graphApp() {
     locationSuggestionsOpen: false,
     highlightedLocationIndex: 0,
     locationRequestId: 0,
+    draggedVertexId: null,
+    vertexDropTargetId: null,
 
     // ------------------------------------------------------------ computed
     get activeRoute() {
@@ -328,6 +330,25 @@ export function graphApp() {
       this.showToast(`${route.shortName} ditambahkan`);
     },
 
+    duplicateRoute(routeId) {
+      const source = this.routes.find((route) => route.id === routeId);
+      if (!source) return;
+
+      const nextIndex = this.routes.length + 1;
+      const duplicate = {
+        ...blankRoute(nextIndex),
+        name: `${source.name} (salinan)`,
+        vertices: source.vertices.map((vertex) => ({ ...vertex, id: uid('v') })),
+        edges: [],
+      };
+
+      this.routes.push(duplicate);
+      this.activeRouteId = duplicate.id;
+      this.renderActiveLayers();
+      this.recomputeAndRender(duplicate.id);
+      this.showToast(`${duplicate.shortName} dibuat dari ${source.shortName}`);
+    },
+
     removeRoute(routeId) {
       if (this.routes.length <= 1) {
         this.showToast('Minimal harus ada 1 rute.');
@@ -393,6 +414,47 @@ export function graphApp() {
       if (!route) return;
       const idx = route.vertices.findIndex((v) => v.id === afterVertexId);
       this.addVertex(routeId, lat, lng, idx === -1 ? null : idx + 1);
+    },
+
+    startVertexDrag(vertexId, event) {
+      this.draggedVertexId = vertexId;
+      this.vertexDropTargetId = null;
+      if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', vertexId);
+      }
+    },
+
+    setVertexDropTarget(vertexId) {
+      if (this.draggedVertexId && this.draggedVertexId !== vertexId) {
+        this.vertexDropTargetId = vertexId;
+      }
+    },
+
+    finishVertexDrag() {
+      this.draggedVertexId = null;
+      this.vertexDropTargetId = null;
+    },
+
+    reorderVertex(routeId, sourceVertexId, targetVertexId) {
+      const route = this.routes.find((r) => r.id === routeId);
+      if (!route || !sourceVertexId || sourceVertexId === targetVertexId) {
+        this.finishVertexDrag();
+        return;
+      }
+
+      const sourceIndex = route.vertices.findIndex((vertex) => vertex.id === sourceVertexId);
+      const targetIndex = route.vertices.findIndex((vertex) => vertex.id === targetVertexId);
+      if (sourceIndex === -1 || targetIndex === -1) {
+        this.finishVertexDrag();
+        return;
+      }
+
+      const [vertex] = route.vertices.splice(sourceIndex, 1);
+      const destinationIndex = sourceIndex < targetIndex ? targetIndex - 1 : targetIndex;
+      route.vertices.splice(destinationIndex, 0, vertex);
+      this.finishVertexDrag();
+      this.recomputeAndRender(routeId);
     },
 
     removeVertex(routeId, vertexId) {
