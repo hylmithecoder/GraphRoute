@@ -1,0 +1,61 @@
+<>
+  <button
+    type="button"
+    x-show="mobileViewport && !sidebarOpen && !cleanMode"
+    x-cloak
+    x-ref="mobileMenuButton"
+    @click="sidebarOpen = true"
+    class="absolute left-3 top-3 z-[1100] flex h-9 w-9 items-center justify-center rounded-lg border border-navy-700 bg-navy-900/95 text-slate-200 shadow-panel backdrop-blur transition-colors hover:bg-navy-800 md:hidden"
+    title="Buka menu"
+    aria-label="Buka menu"
+  >
+    <svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <path d="M4 6h16M4 12h16M4 18h16" stroke-linecap="round" />
+    </svg>
+  </button>
+
+  <aside
+    class="absolute inset-y-0 left-0 z-[1000] flex h-full w-[min(400px,calc(100vw-3rem))] flex-col overflow-hidden border-r border-navy-700 bg-navy-900/95 shadow-panel backdrop-blur transition-all duration-200 ease-in-out md:relative md:inset-auto"
+    :class="cleanMode ? 'pointer-events-none -translate-x-full opacity-0 md:w-0 md:translate-x-0' : mobileViewport ? (sidebarOpen ? 'translate-x-0 opacity-100' : '-translate-x-full opacity-0 pointer-events-none') : 'translate-x-0 opacity-100'"
+    :aria-hidden="cleanMode || (mobileViewport && !sidebarOpen)"
+    :inert="cleanMode || (mobileViewport && !sidebarOpen)"
+  >
+    <div class="flex items-center justify-between border-b border-navy-700 px-5 pb-4 pt-5">
+      <div class="flex items-center gap-2.5">
+        <div class="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-accent-cyan to-accent-blue shadow-glow">
+          <svg viewBox="0 0 24 24" class="h-5 w-5 text-navy-950" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="5" cy="6" r="2.4" />
+            <circle cx="19" cy="6" r="2.4" />
+            <circle cx="12" cy="19" r="2.4" />
+            <path d="M5 8.4L12 17M19 8.4L12 17" stroke-linecap="round" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-sm font-bold tracking-tight text-slate-100">GraphRoute Studio</h1>
+          <p class="text-[11px] leading-tight text-slate-400">Weighted Graph · Jaringan Jalan Raya</p>
+        </div>
+      </div>
+      <button
+        type="button"
+        x-show="mobileViewport"
+        @click="sidebarOpen = false; $nextTick(() => $refs.mobileMenuButton?.focus())"
+        class="flex h-8 w-8 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-navy-800 hover:text-slate-100 md:hidden"
+        title="Tutup menu"
+        aria-label="Tutup menu"
+      >
+        <svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="m6 6 12 12M18 6 6 18" stroke-linecap="round" />
+        </svg>
+      </button>
+    </div>
+    <slot />
+  </aside>
+
+  <div
+    x-show="mobileViewport && sidebarOpen && !cleanMode"
+    x-cloak
+    @click="sidebarOpen = false"
+    class="absolute inset-0 z-[900] bg-black/45 md:hidden"
+    aria-hidden="true"
+  ></div>
+</>

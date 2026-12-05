@@ -105,6 +105,8 @@ export function graphApp() {
     filterMode: 'single', // 'single' | 'all'
     mapStyle: 'dark', // 'dark' | 'light'
     cleanMode: false,
+    mobileViewport: false,
+    sidebarOpen: true,
     toast: null,
     editingVertexKey: null, // `${routeId}::${vertexId}` currently being edited in sidebar
     renamingRouteId: null,
@@ -140,6 +142,15 @@ export function graphApp() {
 
     // ------------------------------------------------------------------ init
     init() {
+      const syncViewport = () => {
+        const mobile = window.matchMedia('(max-width: 767px)').matches;
+        if (mobile !== this.mobileViewport) {
+          this.mobileViewport = mobile;
+          this.sidebarOpen = !mobile;
+        }
+      };
+
+      syncViewport();
       this.loadFromStorage();
       if (!this.activeRouteId && this.routes.length) {
         this.activeRouteId = this.routes[0].id;
@@ -158,8 +169,12 @@ export function graphApp() {
       // Keep Leaflet's internal size in sync whenever the sidebar or clean
       // mode changes the map container's dimensions.
       this.$watch('cleanMode', () => this.$nextTick(() => invalidateSize()));
+      this.$watch('sidebarOpen', () => this.$nextTick(() => invalidateSize()));
 
-      window.addEventListener('resize', () => invalidateSize());
+      window.addEventListener('resize', () => {
+        syncViewport();
+        invalidateSize();
+      });
     },
 
     // --------------------------------------------------------- persistence

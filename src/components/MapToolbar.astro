@@ -1,0 +1,62 @@
+<div class="absolute right-4 top-4 z-[500] flex flex-col items-end gap-2">
+  <div class="flex items-center gap-1 rounded-xl border border-navy-700 bg-navy-900/90 px-1.5 py-1.5 shadow-panel backdrop-blur">
+    <button
+      type="button"
+      @click="showGuide()"
+      class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-navy-600 bg-navy-800 text-xs font-bold text-accent-cyan transition-colors hover:border-accent-cyan/60 hover:bg-navy-700"
+      title="Panduan Penggunaan"
+      aria-label="Panduan Penggunaan"
+    >
+      ?
+    </button>
+    <button
+      type="button"
+      @click="toggleCleanMode()"
+      class="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-colors"
+      :class="cleanMode ? 'bg-accent-cyan/20 text-accent-cyan' : 'text-slate-300 hover:bg-navy-700'"
+      title="Sembunyikan/tampilkan sidebar untuk screenshot bersih"
+    >
+      <svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path x-show="!cleanMode" d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7Z" />
+        <circle x-show="!cleanMode" cx="12" cy="12" r="3" />
+        <path x-show="cleanMode" d="M3 3l18 18M10.6 10.6a3 3 0 0 0 4.2 4.2M9.9 5.1A10.6 10.6 0 0 1 12 5c7 0 11 7 11 7a13.2 13.2 0 0 1-3.1 3.8M6.1 6.1C3.5 7.9 1 12 1 12a13.3 13.3 0 0 0 5 5.4" stroke-linecap="round" />
+      </svg>
+      <span x-text="cleanMode ? 'Tampilkan UI' : 'Clean Mode'"></span>
+    </button>
+  </div>
+
+  <div
+    x-show="!cleanMode"
+    x-cloak
+    class="flex flex-col gap-2 rounded-xl border border-navy-700 bg-navy-900/90 p-1.5 shadow-panel backdrop-blur"
+  >
+    <div class="flex overflow-hidden rounded-lg border border-navy-600">
+      <button type="button" @click="setFilterMode('single')" class="px-2.5 py-1.5 text-[11px] font-semibold transition-colors" :class="filterMode === 'single' ? 'bg-accent-cyan/20 text-accent-cyan' : 'text-slate-400 hover:bg-navy-700'">
+        Fokus 1 Rute
+      </button>
+      <button type="button" @click="setFilterMode('all')" class="border-l border-navy-600 px-2.5 py-1.5 text-[11px] font-semibold transition-colors" :class="filterMode === 'all' ? 'bg-accent-cyan/20 text-accent-cyan' : 'text-slate-400 hover:bg-navy-700'">
+        Bandingkan Semua
+      </button>
+    </div>
+
+    <div class="flex overflow-hidden rounded-lg border border-navy-600">
+      <button type="button" @click="setMapStyleMode('dark')" class="flex-1 px-2.5 py-1.5 text-[11px] font-semibold transition-colors" :class="mapStyle === 'dark' ? 'bg-accent-blue/20 text-accent-blue' : 'text-slate-400 hover:bg-navy-700'">
+        🌙 Dark
+      </button>
+      <button type="button" @click="setMapStyleMode('light')" class="flex-1 border-l border-navy-600 px-2.5 py-1.5 text-[11px] font-semibold transition-colors" :class="mapStyle === 'light' ? 'bg-accent-blue/20 text-accent-blue' : 'text-slate-400 hover:bg-navy-700'">
+        ☀️ Light (Cetak)
+      </button>
+    </div>
+
+    <button
+      type="button"
+      @click="filterMode === 'all' ? focusAllRoutes() : focusRouteOnMap(activeRouteId)"
+      class="flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-slate-300 transition-colors hover:bg-navy-700"
+    >
+      <svg viewBox="0 0 24 24" class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3m11-5v3a2 2 0 0 1-2 2h-3" stroke-linecap="round" />
+      </svg>
+      Sesuaikan Tampilan
+    </button>
+  </div>
+</div>
