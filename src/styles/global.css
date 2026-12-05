@@ -1,0 +1,136 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap');
+@import 'leaflet/dist/leaflet.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  font-family: 'Inter', ui-sans-serif, system-ui, sans-serif;
+  background-color: #06090f;
+}
+
+[x-cloak] {
+  display: none !important;
+}
+
+/* Scrollbar */
+.scroll-thin::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.scroll-thin::-webkit-scrollbar-track {
+  background: transparent;
+}
+.scroll-thin::-webkit-scrollbar-thumb {
+  background-color: #22304a;
+  border-radius: 999px;
+}
+.scroll-thin::-webkit-scrollbar-thumb:hover {
+  background-color: #2f4063;
+}
+
+/* Leaflet overrides for dark theme */
+.leaflet-container {
+  background: #0a0f1a;
+  font-family: 'Inter', sans-serif;
+}
+
+.leaflet-control-zoom a {
+  background-color: #111a2c !important;
+  color: #22d3ee !important;
+  border-color: #22304a !important;
+}
+.leaflet-control-zoom a:hover {
+  background-color: #182338 !important;
+}
+.leaflet-control-attribution {
+  background: rgba(10, 15, 26, 0.75) !important;
+  color: #94a3b8 !important;
+}
+.leaflet-control-attribution a {
+  color: #22d3ee !important;
+}
+
+.light-map .leaflet-control-zoom a {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+  border-color: #e2e8f0 !important;
+}
+.light-map .leaflet-control-attribution {
+  background: rgba(255, 255, 255, 0.85) !important;
+  color: #475569 !important;
+}
+
+/* Vertex marker */
+.gr-vertex-marker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  color: #06090f;
+  font-weight: 700;
+  font-size: 12px;
+  font-family: 'JetBrains Mono', monospace;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  cursor: grab;
+}
+.gr-vertex-marker:active {
+  cursor: grabbing;
+}
+
+.gr-edge-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(10, 15, 26, 0.9);
+  color: #e2e8f0;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  white-space: nowrap;
+}
+.light-map .gr-edge-label {
+  background: rgba(255, 255, 255, 0.92);
+  color: #0f172a;
+  border: 1px solid rgba(15, 23, 42, 0.15);
+}
+
+/* Clean mode print-friendly map */
+.clean-mode-active .leaflet-control-zoom,
+.clean-mode-active .leaflet-control-attribution {
+  opacity: 0.35;
+  transition: opacity 0.2s ease;
+}
+
+/* Fade/slide transitions for sidebar panels */
+.gr-fade-enter {
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+/* Toast */
+.gr-toast {
+  animation: gr-toast-in 0.2s ease, gr-toast-out 0.2s ease 2.2s forwards;
+}
+@keyframes gr-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes gr-toast-out {
+  to {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}

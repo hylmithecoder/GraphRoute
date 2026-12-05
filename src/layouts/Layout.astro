@@ -1,0 +1,27 @@
+---
+import '../styles/global.css';
+
+export interface Props {
+  title?: string;
+}
+
+const { title = 'GraphRoute Studio — Pemodelan Graf Jaringan Jalan Raya' } = Astro.props;
+---
+
+<!doctype html>
+<html lang="id" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1" />
+    <meta name="description" content="GraphRoute Studio — alat pemodelan dan visualisasi graf berbobot (weighted graph) pada jaringan jalan raya nyata, untuk tugas Teori Graf." />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>{title}</title>
+  </head>
+  <body class="bg-navy-950 text-slate-200 antialiased overflow-hidden h-screen w-screen">
+    <slot />
+
+    <!-- Alpine.js (loaded via CDN; auto-initializes after dispatching 'alpine:init',
+         which our module script below listens for to register x-data components) -->
+    <script is:inline defer src="https://unpkg.com/alpinejs@3.14.8/dist/cdn.min.js"></script>
+  </body>
+</html>

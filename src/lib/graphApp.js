@@ -1,0 +1,592 @@
+// ---------------------------------------------------------------------------
+// graphApp.js — the Alpine.js component factory for GraphRoute Studio.
+//
+// IMPORTANT reactivity boundary (see mapRegistry.js for the full rationale):
+// `this` here (the Alpine component instance) holds ONLY plain,
+// JSON-serializable state. Every single time we need to hand data to
+// Leaflet, we first pull it out via Alpine.raw(...) / JSON copies, so
+// Leaflet never receives — and never mutates — a reactive Proxy.
+// ---------------------------------------------------------------------------
+
+import {
+  initMap,
+  setMapStyle,
+  flyTo,
+  invalidateSize,
+  renderRoute,
+  showRoute,
+  hideRoute,
+  destroyRouteLayers,
+  fitToRoute,
+  fitToAllRoutes,
+  nextRequestVersion,
+  isCurrentRequest,
+} from './mapRegistry.js';
+import { fetchOsrmEdge, haversineDistanceKm } from './geo.js';
+import {
+  pathSequence,
+  weightSumFormula,
+  totalWeightKm,
+  fullReportMarkdown,
+  fullReportLatex,
+} from './notation.js';
+
+const STORAGE_KEY = 'graphroute-studio:v1';
+const MEDAN_CENTER = [3.69, 98.66];
+const DEFAULT_ZOOM = 13;
+
+const ROUTE_PALETTE = ['#22d3ee', '#34d399', '#3b82f6', '#f59e0b', '#f472b6', '#a78bfa', '#fb7185', '#2dd4bf'];
+
+function parseCoordinatePair(value) {
+  const match = value.trim().match(/^\(?\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*,\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*\)?$/);
+  if (!match) return null;
+
+  const lat = Number(match[1]);
+  const lng = Number(match[2]);
+  if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  return { lat, lng };
+}
+
+function uid(prefix) {
+  const rand =
+    typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return `${prefix}-${rand}`;
+}
+
+function blankRoute(index) {
+  return {
+    id: uid('route'),
+    shortName: `P${index}`,
+    name: `Rute ${index}`,
+    color: ROUTE_PALETTE[(index - 1) % ROUTE_PALETTE.length],
+    vertices: [],
+    edges: [],
+    loading: false,
+  };
+}
+
+function defaultRoutes() {
+  return [1, 2, 3, 4, 5].map((n) => blankRoute(n));
+}
+
+export function graphApp() {
+  let locationSearchController = null;
+  let locationSearchTimer = null;
+
+  return {
+    // ---------------------------------------------------------------- state
+    routes: defaultRoutes(),
+    activeRouteId: null,
+    filterMode: 'single', // 'single' | 'all'
+    mapStyle: 'dark', // 'dark' | 'light'
+    cleanMode: false,
+    toast: null,
+    editingVertexKey: null, // `${routeId}::${vertexId}` currently being edited in sidebar
+    renamingRouteId: null,
+    notationView: 'markdown', // 'markdown' | 'latex'
+    importError: null,
+    locationQuery: '',
+    locationSuggestions: [],
+    locationLoading: false,
+    locationError: '',
+    locationSuggestionsOpen: false,
+    highlightedLocationIndex: 0,
+    locationRequestId: 0,
+
+    // ------------------------------------------------------------ computed
+    get activeRoute() {
+      return this.routes.find((r) => r.id === this.activeRouteId) || null;
+    },
+
+    get visibleRoutes() {
+      if (this.filterMode === 'all') return this.routes.filter((r) => r.vertices.length > 0);
+      const active = this.activeRoute;
+      return active ? [active] : [];
+    },
+
+    get fullNotationText() {
+      const plainRoutes = this.routes.map((r) => structuredCloneRoute(r));
+      return this.notationView === 'latex' ? fullReportLatex(plainRoutes) : fullReportMarkdown(plainRoutes);
+    },
+
+    // ------------------------------------------------------------------ init
+    init() {
+      this.loadFromStorage();
+      if (!this.activeRouteId && this.routes.length) {
+        this.activeRouteId = this.routes[0].id;
+      }
+
+      initMap(
+        'gr-map',
+        MEDAN_CENTER,
+        DEFAULT_ZOOM,
+        this.mapStyle,
+        (lat, lng) => this.handleMapClick(lat, lng)
+      );
+
+      this.renderActiveLayers();
+
+      // Keep Leaflet's internal size in sync whenever the sidebar or clean
+      // mode changes the map container's dimensions.
+      this.$watch('cleanMode', () => this.$nextTick(() => invalidateSize()));
+
+      window.addEventListener('resize', () => invalidateSize());
+    },
+
+    // --------------------------------------------------------- persistence
+    loadFromStorage() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed.routes) && parsed.routes.length) {
+          this.routes = parsed.routes.map((r, i) => ({
+            ...blankRoute(i + 1),
+            ...r,
+            edges: Array.isArray(r.edges) ? r.edges : [],
+            vertices: Array.isArray(r.vertices) ? r.vertices : [],
+          }));
+          this.activeRouteId = parsed.activeRouteId || this.routes[0].id;
+          this.filterMode = parsed.filterMode || 'single';
+          this.mapStyle = parsed.mapStyle || 'dark';
+        }
+      } catch (err) {
+        console.warn('GraphRoute Studio: gagal memuat data tersimpan.', err);
+      }
+    },
+
+    persist() {
+      try {
+        const payload = {
+          routes: this.routes.map((r) => structuredCloneRoute(r)),
+          activeRouteId: this.activeRouteId,
+          filterMode: this.filterMode,
+          mapStyle: this.mapStyle,
+        };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      } catch (err) {
+        console.warn('GraphRoute Studio: gagal menyimpan data.', err);
+      }
+    },
+
+    // ------------------------------------------------------------- toast UI
+    showToast(message) {
+      this.toast = message;
+      clearTimeout(this._toastTimer);
+      this._toastTimer = setTimeout(() => {
+        this.toast = null;
+      }, 2400);
+    },
+
+    onLocationInput(value) {
+      this.locationQuery = value;
+      this.locationSuggestions = [];
+      this.locationError = '';
+      this.highlightedLocationIndex = 0;
+      this.locationRequestId += 1;
+      this.locationLoading = false;
+      this.locationSuggestionsOpen = value.trim().length >= 3;
+
+      clearTimeout(locationSearchTimer);
+      if (locationSearchController) {
+        locationSearchController.abort();
+        locationSearchController = null;
+      }
+
+      const coordinates = parseCoordinatePair(value);
+      if (coordinates) {
+        const label = `${coordinates.lat.toFixed(5)}, ${coordinates.lng.toFixed(5)}`;
+        this.locationSuggestions = [{
+          id: 'coordinates',
+          name: `Koordinat ${label}`,
+          label: 'Gunakan Koordinat Ini',
+          detail: label,
+          ...coordinates,
+        }];
+        return;
+      }
+
+      if (this.locationSuggestionsOpen) {
+        locationSearchTimer = setTimeout(() => this.searchLocations(), 400);
+      }
+    },
+
+    async searchLocations() {
+      const query = this.locationQuery.trim();
+      if (query.length < 3) return;
+
+      const requestId = this.locationRequestId;
+      const controller = new AbortController();
+      locationSearchController = controller;
+      this.locationLoading = true;
+      this.locationError = '';
+
+      try {
+        const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&limit=6`;
+        const response = await fetch(url, { signal: controller.signal, cache: 'no-store' });
+        if (!response.ok) throw new Error(`Photon HTTP ${response.status}`);
+        const data = await response.json();
+        if (requestId !== this.locationRequestId) return;
+
+        this.locationSuggestions = (data.features || []).map((feature) => {
+          const [lng, lat] = feature.geometry.coordinates;
+          const properties = feature.properties || {};
+          const name = properties.name || properties.street || properties.city || query;
+          const city = properties.city || properties.district;
+          const label = [properties.name, city, properties.state, properties.country]
+            .filter((part, index, parts) => part && parts.indexOf(part) === index)
+            .join(', ');
+          const detail = [properties.street, city, properties.state]
+            .filter((part, index, parts) => part && parts.indexOf(part) === index && part !== name)
+            .join(' · ');
+
+          return {
+            id: `${properties.osm_type || 'place'}-${properties.osm_id || `${lat}-${lng}`}`,
+            name,
+            label: label || name,
+            detail,
+            lat,
+            lng,
+          };
+        });
+      } catch (error) {
+        if (error.name !== 'AbortError' && requestId === this.locationRequestId) {
+          this.locationError = 'Pencarian gagal. Periksa koneksi lalu coba lagi.';
+        }
+      } finally {
+        if (requestId === this.locationRequestId) this.locationLoading = false;
+        if (locationSearchController === controller) locationSearchController = null;
+      }
+    },
+
+    moveLocationHighlight(direction) {
+      if (!this.locationSuggestions.length) return;
+      const count = this.locationSuggestions.length;
+      this.highlightedLocationIndex = (this.highlightedLocationIndex + direction + count) % count;
+    },
+
+    chooseHighlightedLocation() {
+      const location = this.locationSuggestions[this.highlightedLocationIndex];
+      if (location) this.selectLocation(location);
+    },
+
+    selectLocation(location) {
+      const route = this.activeRoute;
+      if (!route) return;
+
+      this.addVertex(route.id, location.lat, location.lng, null, location.name);
+      this.locationQuery = '';
+      this.locationSuggestions = [];
+      this.locationSuggestionsOpen = false;
+      this.locationError = '';
+      flyTo([location.lat, location.lng], 15);
+      this.showToast(`${location.name} ditambahkan ke ${route.shortName}`);
+    },
+
+    // ------------------------------------------------------------- render
+    renderActiveLayers() {
+      // Detach everything first, then attach exactly what the current
+      // filter mode calls for. Re-rendering a route's own layers happens
+      // separately in recomputeAndRender(routeId).
+      this.routes.forEach((r) => hideRoute(r.id));
+      this.visibleRoutes.forEach((r) => {
+        renderRoute(
+          structuredCloneRoute(r),
+          r.id === this.activeRouteId,
+          (routeId, vertexId, lat, lng) => this.onVertexDragEnd(routeId, vertexId, lat, lng),
+          (routeId, vertexId) => this.onVertexMarkerClick(routeId, vertexId)
+        );
+        showRoute(r.id);
+      });
+    },
+
+    setFilterMode(mode) {
+      this.filterMode = mode;
+      this.renderActiveLayers();
+      this.persist();
+    },
+
+    setMapStyleMode(style) {
+      this.mapStyle = style;
+      setMapStyle(style);
+      this.persist();
+    },
+
+    toggleCleanMode() {
+      this.cleanMode = !this.cleanMode;
+    },
+
+    // --------------------------------------------------------- route CRUD
+    addRoute() {
+      const nextIndex = this.routes.length + 1;
+      const route = blankRoute(nextIndex);
+      this.routes.push(route);
+      this.activeRouteId = route.id;
+      this.persist();
+      this.showToast(`${route.shortName} ditambahkan`);
+    },
+
+    removeRoute(routeId) {
+      if (this.routes.length <= 1) {
+        this.showToast('Minimal harus ada 1 rute.');
+        return;
+      }
+      const index = this.routes.findIndex((r) => r.id === routeId);
+      if (index === -1) return;
+      destroyRouteLayers(routeId);
+      this.routes.splice(index, 1);
+      if (this.activeRouteId === routeId) {
+        this.activeRouteId = this.routes[Math.max(0, index - 1)].id;
+      }
+      this.renderActiveLayers();
+      this.persist();
+    },
+
+    setActiveRoute(routeId) {
+      this.activeRouteId = routeId;
+      this.renderActiveLayers();
+      this.persist();
+    },
+
+    startRenameRoute(routeId) {
+      this.renamingRouteId = routeId;
+    },
+
+    commitRenameRoute(routeId, newName) {
+      const route = this.routes.find((r) => r.id === routeId);
+      if (route) route.name = (newName || '').trim() || route.name;
+      this.renamingRouteId = null;
+      this.persist();
+    },
+
+    focusRouteOnMap(routeId) {
+      const route = this.routes.find((r) => r.id === routeId);
+      if (route && route.vertices.length) fitToRoute(structuredCloneRoute(route));
+    },
+
+    focusAllRoutes() {
+      fitToAllRoutes(this.routes.map((r) => structuredCloneRoute(r)));
+    },
+
+    // -------------------------------------------------------- vertex CRUD
+    handleMapClick(lat, lng) {
+      if (!this.activeRoute) return;
+      this.addVertex(this.activeRoute.id, lat, lng);
+    },
+
+    addVertex(routeId, lat, lng, insertIndex = null, name = '') {
+      const route = this.routes.find((r) => r.id === routeId);
+      if (!route) return;
+      const vertex = { id: uid('v'), lat, lng, name };
+      if (insertIndex === null || insertIndex >= route.vertices.length) {
+        route.vertices.push(vertex);
+      } else {
+        route.vertices.splice(insertIndex, 0, vertex);
+      }
+      this.recomputeAndRender(routeId);
+    },
+
+    insertVertexAfter(routeId, afterVertexId, lat, lng) {
+      const route = this.routes.find((r) => r.id === routeId);
+      if (!route) return;
+      const idx = route.vertices.findIndex((v) => v.id === afterVertexId);
+      this.addVertex(routeId, lat, lng, idx === -1 ? null : idx + 1);
+    },
+
+    removeVertex(routeId, vertexId) {
+      const route = this.routes.find((r) => r.id === routeId);
+      if (!route) return;
+      const idx = route.vertices.findIndex((v) => v.id === vertexId);
+      if (idx === -1) return;
+      route.vertices.splice(idx, 1);
+      this.recomputeAndRender(routeId);
+    },
+
+    updateVertexName(routeId, vertexId, name) {
+      const route = this.routes.find((r) => r.id === routeId);
+      const vertex = route && route.vertices.find((v) => v.id === vertexId);
+      if (vertex) vertex.name = name;
+      this.persist();
+    },
+
+    onVertexDragEnd(routeId, vertexId, lat, lng) {
+      const route = this.routes.find((r) => r.id === routeId);
+      const vertex = route && route.vertices.find((v) => v.id === vertexId);
+      if (!vertex) return;
+      vertex.lat = lat;
+      vertex.lng = lng;
+      this.recomputeAndRender(routeId);
+    },
+
+    onVertexMarkerClick(routeId, vertexId) {
+      this.setActiveRoute(routeId);
+      this.editingVertexKey = `${routeId}::${vertexId}`;
+      // scroll sidebar row into view
+      this.$nextTick(() => {
+        const el = document.getElementById(`vertex-row-${vertexId}`);
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+    },
+
+    // ------------------------------------------------- OSRM recomputation
+    async recomputeAndRender(routeId) {
+      this.persist();
+      this.renderActiveLayers(); // immediate redraw with straight-line fallback geometry
+      await this.recomputeEdges(routeId);
+    },
+
+    async recomputeEdges(routeId) {
+      const route = this.routes.find((r) => r.id === routeId);
+      if (!route) return;
+      if (route.vertices.length < 2) {
+        route.edges = [];
+        this.renderActiveLayers();
+        this.persist();
+        return;
+      }
+
+      const version = nextRequestVersion(routeId);
+      route.loading = true;
+
+      const pairs = [];
+      for (let i = 0; i < route.vertices.length - 1; i++) {
+        pairs.push([route.vertices[i], route.vertices[i + 1]]);
+      }
+
+      // Seed immediately with Haversine so the UI never shows stale numbers.
+      route.edges = pairs.map(([a, b]) => ({
+        distanceKm: haversineDistanceKm(a.lat, a.lng, b.lat, b.lng),
+        geometry: [[a.lat, a.lng], [b.lat, b.lng]],
+        fallback: true,
+      }));
+
+      const results = await Promise.all(
+        pairs.map(([a, b]) => fetchOsrmEdge(a.lat, a.lng, b.lat, b.lng))
+      );
+
+      if (!isCurrentRequest(routeId, version)) return; // a newer edit superseded this fetch
+
+      route.edges = results;
+      route.loading = false;
+      this.renderActiveLayers();
+      this.persist();
+    },
+
+    // ---------------------------------------------------------------- preset
+    loadMedanPreset() {
+      const route = this.activeRoute || this.routes[0];
+      route.vertices = [
+        { id: uid('v'), lat: 3.7155, lng: 98.6565, name: 'Rumah (Jl. Marelan II)' },
+        { id: uid('v'), lat: 3.5651, lng: 98.6557, name: 'POLMED (Jl. Almamater No. 1)' },
+      ];
+      route.name = route.name === `Rute ${route.shortName.slice(1)}` ? 'Marelan ke POLMED' : route.name;
+      this.activeRouteId = route.id;
+      flyTo(MEDAN_CENTER, 12);
+      this.recomputeAndRender(route.id);
+      this.showToast('Contoh rute Medan dimuat');
+    },
+
+    // -------------------------------------------------------------- export
+    exportJson() {
+      const payload = {
+        exportedAt: new Date().toISOString(),
+        app: 'GraphRoute Studio',
+        version: 1,
+        routes: this.routes.map((r) => structuredCloneRoute(r)),
+        activeRouteId: this.activeRouteId,
+        filterMode: this.filterMode,
+        mapStyle: this.mapStyle,
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `graphroute-studio-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      this.showToast('Konfigurasi graf diekspor (JSON)');
+    },
+
+    triggerImport() {
+      this.$refs.importInput.click();
+    },
+
+    async handleImportFile(event) {
+      const file = event.target.files && event.target.files[0];
+      event.target.value = '';
+      if (!file) return;
+      this.importError = null;
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        if (!Array.isArray(parsed.routes)) throw new Error('Format tidak valid: field "routes" tidak ditemukan.');
+
+        this.routes.forEach((r) => destroyRouteLayers(r.id));
+        this.routes = parsed.routes.map((r, i) => ({
+          ...blankRoute(i + 1),
+          ...r,
+          id: r.id || uid('route'),
+          vertices: Array.isArray(r.vertices) ? r.vertices.map((v) => ({ ...v, id: v.id || uid('v') })) : [],
+          edges: Array.isArray(r.edges) ? r.edges : [],
+          color: r.color || ROUTE_PALETTE[i % ROUTE_PALETTE.length],
+        }));
+        this.activeRouteId = parsed.activeRouteId && this.routes.some((r) => r.id === parsed.activeRouteId)
+          ? parsed.activeRouteId
+          : this.routes[0]?.id || null;
+        this.filterMode = parsed.filterMode === 'all' ? 'all' : 'single';
+        if (parsed.mapStyle === 'light' || parsed.mapStyle === 'dark') {
+          this.mapStyle = parsed.mapStyle;
+          setMapStyle(this.mapStyle);
+        }
+
+        this.renderActiveLayers();
+        this.persist();
+        this.showToast('Konfigurasi graf berhasil diimpor');
+      } catch (err) {
+        this.importError = err.message || 'Gagal membaca file JSON.';
+        this.showToast('Impor gagal: periksa format file');
+      }
+    },
+
+    // ------------------------------------------------------------- notation
+    pathSequenceFor(route) {
+      return pathSequence(structuredCloneRoute(route));
+    },
+    weightSumFor(route) {
+      return weightSumFormula(structuredCloneRoute(route));
+    },
+    totalKmFor(route) {
+      return totalWeightKm(structuredCloneRoute(route));
+    },
+
+    async copyFullReport() {
+      try {
+        await navigator.clipboard.writeText(this.fullNotationText);
+        this.showToast(`Tabel ${this.notationView === 'latex' ? 'LaTeX' : 'Markdown'} disalin ke clipboard`);
+      } catch (err) {
+        this.showToast('Gagal menyalin — salin manual dari kotak teks');
+      }
+    },
+  };
+}
+
+/** Deep, plain-object clone of a route — strips any Alpine Proxy wrapper. */
+function structuredCloneRoute(route) {
+  return {
+    id: route.id,
+    shortName: route.shortName,
+    name: route.name,
+    color: route.color,
+    loading: !!route.loading,
+    vertices: route.vertices.map((v) => ({ id: v.id, lat: v.lat, lng: v.lng, name: v.name || '' })),
+    edges: route.edges.map((e) => ({
+      distanceKm: e.distanceKm,
+      geometry: e.geometry ? e.geometry.map(([lat, lng]) => [lat, lng]) : [],
+      fallback: !!e.fallback,
+    })),
+  };
+}
