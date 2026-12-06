@@ -165,35 +165,27 @@ function vertexDivIcon(color, label, isActive, size = 32) {
 
 function vertexLabelOffset(map, vertices, index, vertexSize) {
   const current = map.latLngToLayerPoint([vertices[index].lat, vertices[index].lng]);
-  const neighbors = [vertices[index - 1], vertices[index + 1]].filter(Boolean);
-  if (neighbors.length === 0) return [0, -(vertexSize / 2 + 20)];
+  const previous = vertices[index - 1];
+  const next = vertices[index + 1];
+  const from = previous
+    ? map.latLngToLayerPoint([previous.lat, previous.lng])
+    : current;
+  const to = next
+    ? map.latLngToLayerPoint([next.lat, next.lng])
+    : current;
+  let dx = to.x - from.x;
+  let dy = to.y - from.y;
+  let length = Math.hypot(dx, dy);
 
-  const directions = neighbors.map((neighbor) => {
-    const point = map.latLngToLayerPoint([neighbor.lat, neighbor.lng]);
-    const dx = point.x - current.x;
-    const dy = point.y - current.y;
-    const length = Math.hypot(dx, dy) || 1;
-    return [dx / length, dy / length];
-  });
-  let awayX = -directions.reduce((sum, direction) => sum + direction[0], 0);
-  let awayY = -directions.reduce((sum, direction) => sum + direction[1], 0);
-  let awayLength = Math.hypot(awayX, awayY);
-
-  if (awayLength < 0.25) {
-    const [first, second] = neighbors;
-    const firstPoint = map.latLngToLayerPoint([first.lat, first.lng]);
-    const secondPoint = map.latLngToLayerPoint([second.lat, second.lng]);
-    const dx = secondPoint.x - firstPoint.x;
-    const dy = secondPoint.y - firstPoint.y;
-    const length = Math.hypot(dx, dy) || 1;
-    const side = index % 2 === 0 ? 1 : -1;
-    awayX = (-dy / length) * side;
-    awayY = (dx / length) * side;
-    awayLength = 1;
+  if (length < 0.01) {
+    dx = 1;
+    dy = 0;
+    length = 1;
   }
 
-  const distance = vertexSize / 2 + 20;
-  return [(awayX / awayLength) * distance, (awayY / awayLength) * distance];
+  const side = index % 2 === 0 ? -1 : 1;
+  const distance = vertexSize / 2 + 32;
+  return [(-dy / length) * distance * side, (dx / length) * distance * side];
 }
 
 function edgeLabelOffset(map, latlngs, middleIndex, distance, side) {
@@ -216,7 +208,7 @@ function edgeLabelOffset(map, latlngs, middleIndex, distance, side) {
  * @param {(routeId: string, vertexId: string, lat: number, lng: number) => void} onDragEnd
  * @param {(routeId: string, vertexId: string) => void} onMarkerClick
  */
-export function renderRoute(route, isActiveRoute, onDragEnd, onMarkerClick, vertexSize = 32) {
+export function renderRoute(route, isActiveRoute, onDragEnd, onMarkerClick, vertexSize = 32, showVertexNames = true) {
   const { map } = registry;
   if (!map) return;
 
@@ -234,15 +226,17 @@ export function renderRoute(route, isActiveRoute, onDragEnd, onMarkerClick, vert
       icon: vertexDivIcon(route.color, label, isActiveRoute, vertexSize),
       title: vertex.name || label,
     });
-    const tooltipContent = document.createElement('span');
-    tooltipContent.textContent = vertex.name || label;
-    marker.bindTooltip(tooltipContent, {
-      permanent: true,
-      direction: 'center',
-      offset: vertexLabelOffset(map, route.vertices, index, vertexSize),
-      className: 'gr-vertex-name-label',
-      opacity: 1,
-    });
+    if (showVertexNames) {
+      const tooltipContent = document.createElement('span');
+      tooltipContent.textContent = vertex.name || label;
+      marker.bindTooltip(tooltipContent, {
+        permanent: true,
+        direction: 'center',
+        offset: vertexLabelOffset(map, route.vertices, index, vertexSize),
+        className: 'gr-vertex-name-label',
+        opacity: 1,
+      });
+    }
 
     marker.on('dragend', (e) => {
       const pos = e.target.getLatLng();
@@ -291,7 +285,7 @@ export function renderRoute(route, isActiveRoute, onDragEnd, onMarkerClick, vert
     edgeLabelMarker.bindTooltip(edgeLabelContent, {
       permanent: true,
       direction: 'center',
-      offset: edgeLabelOffset(map, latlngs, midIndex, 19, index % 2 === 0 ? 1 : -1),
+      offset: edgeLabelOffset(map, latlngs, midIndex, 26, index % 2 === 0 ? 1 : -1),
       className: 'gr-edge-label',
       opacity: 1,
     });

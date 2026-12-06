@@ -344,6 +344,16 @@ import MapStatus from "../components/MapStatus.astro";
             <span class="w-8 shrink-0 text-right font-mono text-slate-300" x-text="`${vertexSize}px`"></span>
           </label>
 
+          <label class="mb-3 flex items-center gap-2 text-[11px] text-slate-400">
+            <input
+              type="checkbox"
+              :checked="showVertexNames"
+              @change="setVertexNamesVisible($event.target.checked)"
+              class="h-3.5 w-3.5 rounded border-navy-600 accent-cyan-400"
+            />
+            <span>Nama simpul di peta</span>
+          </label>
+
           <p
             x-show="activeRoute && activeRoute.vertices.length === 0"
             class="text-xs text-slate-500 italic border border-dashed border-navy-600 rounded-lg px-3 py-4 text-center"

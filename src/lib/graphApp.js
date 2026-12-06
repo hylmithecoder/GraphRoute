@@ -105,6 +105,7 @@ export function graphApp() {
     filterMode: 'single', // 'single' | 'all'
     mapStyle: 'dark', // 'dark' | 'light'
     vertexSize: 32,
+    showVertexNames: true,
     cleanMode: false,
     mobileViewport: false,
     sidebarOpen: true,
@@ -195,6 +196,7 @@ export function graphApp() {
           this.filterMode = parsed.filterMode || 'single';
           this.mapStyle = parsed.mapStyle || 'dark';
           this.vertexSize = Math.min(32, Math.max(12, Number(parsed.vertexSize) || 32));
+          this.showVertexNames = parsed.showVertexNames !== false;
         }
       } catch (err) {
         console.warn('GraphRoute Studio: gagal memuat data tersimpan.', err);
@@ -209,6 +211,7 @@ export function graphApp() {
           filterMode: this.filterMode,
           mapStyle: this.mapStyle,
           vertexSize: this.vertexSize,
+          showVertexNames: this.showVertexNames,
         };
         localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
       } catch (err) {
@@ -364,7 +367,8 @@ export function graphApp() {
           r.id === this.activeRouteId,
           (routeId, vertexId, lat, lng) => this.onVertexDragEnd(routeId, vertexId, lat, lng),
           (routeId, vertexId) => this.onVertexMarkerClick(routeId, vertexId),
-          this.vertexSize
+          this.vertexSize,
+          this.showVertexNames
         );
         showRoute(r.id);
       });
@@ -388,6 +392,12 @@ export function graphApp() {
 
     setVertexSize(size) {
       this.vertexSize = Math.min(32, Math.max(12, Number(size) || 32));
+      this.renderActiveLayers();
+      this.persist();
+    },
+
+    setVertexNamesVisible(visible) {
+      this.showVertexNames = visible;
       this.renderActiveLayers();
       this.persist();
     },
