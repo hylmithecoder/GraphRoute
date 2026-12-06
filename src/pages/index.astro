@@ -17,7 +17,7 @@ import MapStatus from "../components/MapStatus.astro";
     <!-- SIDEBAR                                                           -->
     <!-- ================================================================ -->
     <SidebarFrame>
-      <div class="flex-1 overflow-y-auto scroll-thin px-5 py-4 space-y-5">
+      <div class="min-h-0 flex-1 overflow-y-auto scroll-thin px-5 py-4 pb-[calc(1rem+env(safe-area-inset-bottom))] space-y-5">
         <!-- Location search -->
         <section
           class="relative z-30"
@@ -329,6 +329,21 @@ import MapStatus from "../components/MapStatus.astro";
             ></span>
           </div>
 
+          <label class="mb-3 flex items-center gap-3 text-[11px] text-slate-400">
+            <span class="shrink-0">Ukuran simpul</span>
+            <input
+              type="range"
+              min="12"
+              max="32"
+              step="1"
+              :value="vertexSize"
+              @input="setVertexSize($event.target.value)"
+              class="min-w-0 flex-1 accent-cyan-400"
+              aria-label="Ukuran simpul di peta"
+            />
+            <span class="w-8 shrink-0 text-right font-mono text-slate-300" x-text="`${vertexSize}px`"></span>
+          </label>
+
           <p
             x-show="activeRoute && activeRoute.vertices.length === 0"
             class="text-xs text-slate-500 italic border border-dashed border-navy-600 rounded-lg px-3 py-4 text-center"
@@ -530,11 +545,11 @@ import MapStatus from "../components/MapStatus.astro";
           <h2 class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
             Backup Konfigurasi
           </h2>
-          <div class="grid grid-cols-2 gap-2">
+          <div class="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2">
             <button
               type="button"
               @click="exportJson()"
-              class="flex items-center justify-center gap-1.5 rounded-lg border border-navy-600 hover:border-accent-emerald/50 hover:bg-accent-emerald/10 px-3 py-2 text-xs font-semibold text-accent-emerald transition-colors"
+              class="flex min-w-0 items-center justify-center gap-1.5 rounded-lg border border-navy-600 hover:border-accent-emerald/50 hover:bg-accent-emerald/10 px-2 py-2 text-xs font-semibold text-accent-emerald transition-colors"
             >
               <svg
                 viewBox="0 0 24 24"
@@ -554,7 +569,7 @@ import MapStatus from "../components/MapStatus.astro";
             <button
               type="button"
               @click="triggerImport()"
-              class="flex items-center justify-center gap-1.5 rounded-lg border border-navy-600 hover:border-accent-blue/50 hover:bg-accent-blue/10 px-3 py-2 text-xs font-semibold text-accent-blue transition-colors"
+              class="flex min-w-0 items-center justify-center gap-1.5 rounded-lg border border-navy-600 hover:border-accent-blue/50 hover:bg-accent-blue/10 px-2 py-2 text-xs font-semibold text-accent-blue transition-colors"
             >
               <svg
                 viewBox="0 0 24 24"

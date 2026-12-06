@@ -70,8 +70,6 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
   border-radius: 999px;
   color: #06090f;
   font-weight: 700;
@@ -80,6 +78,28 @@ body {
   border: 2px solid rgba(255, 255, 255, 0.85);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
   cursor: grab;
+}
+.gr-vertex-name-label {
+  margin: 0;
+  padding: 4px 7px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  border-radius: 5px;
+  background: rgba(10, 15, 26, 0.94);
+  color: #e2e8f0;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+.gr-vertex-name-label::before {
+  display: none;
+}
+.light-map .gr-vertex-name-label {
+  border-color: rgba(15, 23, 42, 0.2);
+  background: rgba(255, 255, 255, 0.96);
+  color: #0f172a;
 }
 .gr-vertex-marker:active {
   cursor: grabbing;
@@ -95,6 +115,15 @@ body {
   color: #e2e8f0;
   border: 1px solid rgba(148, 163, 184, 0.25);
   white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+.gr-edge-label::before {
+  display: none;
+}
+.leaflet-div-icon.gr-edge-label-anchor {
+  border: 0;
+  background: transparent;
 }
 .light-map .gr-edge-label {
   background: rgba(255, 255, 255, 0.92);

@@ -104,6 +104,7 @@ export function graphApp() {
     activeRouteId: null,
     filterMode: 'single', // 'single' | 'all'
     mapStyle: 'dark', // 'dark' | 'light'
+    vertexSize: 32,
     cleanMode: false,
     mobileViewport: false,
     sidebarOpen: true,
@@ -193,6 +194,7 @@ export function graphApp() {
           this.activeRouteId = parsed.activeRouteId || this.routes[0].id;
           this.filterMode = parsed.filterMode || 'single';
           this.mapStyle = parsed.mapStyle || 'dark';
+          this.vertexSize = Math.min(32, Math.max(12, Number(parsed.vertexSize) || 32));
         }
       } catch (err) {
         console.warn('GraphRoute Studio: gagal memuat data tersimpan.', err);
@@ -206,6 +208,7 @@ export function graphApp() {
           activeRouteId: this.activeRouteId,
           filterMode: this.filterMode,
           mapStyle: this.mapStyle,
+          vertexSize: this.vertexSize,
         };
         localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
       } catch (err) {
@@ -360,7 +363,8 @@ export function graphApp() {
           structuredCloneRoute(r),
           r.id === this.activeRouteId,
           (routeId, vertexId, lat, lng) => this.onVertexDragEnd(routeId, vertexId, lat, lng),
-          (routeId, vertexId) => this.onVertexMarkerClick(routeId, vertexId)
+          (routeId, vertexId) => this.onVertexMarkerClick(routeId, vertexId),
+          this.vertexSize
         );
         showRoute(r.id);
       });
@@ -380,6 +384,12 @@ export function graphApp() {
 
     toggleCleanMode() {
       this.cleanMode = !this.cleanMode;
+    },
+
+    setVertexSize(size) {
+      this.vertexSize = Math.min(32, Math.max(12, Number(size) || 32));
+      this.renderActiveLayers();
+      this.persist();
     },
 
     // --------------------------------------------------------- route CRUD
@@ -607,7 +617,10 @@ export function graphApp() {
     updateVertexName(routeId, vertexId, name) {
       const route = this.routes.find((r) => r.id === routeId);
       const vertex = route && route.vertices.find((v) => v.id === vertexId);
-      if (vertex) vertex.name = name;
+      if (vertex) {
+        vertex.name = name;
+        this.renderActiveLayers();
+      }
       this.persist();
     },
 

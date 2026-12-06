@@ -146,28 +146,63 @@ export function destroyRouteLayers(routeId) {
     }
   });
   Object.keys(registry.markerIndex).forEach((markerId) => {
-    if (markerId.startsWith(routeId + '::')) delete registry.markerIndex[markerId];
+    if (markerId.startsWith(routeId + '::')) {
+      delete registry.markerIndex[markerId];
+    }
   });
 }
 
-function vertexDivIcon(color, label, isActive) {
+function vertexDivIcon(color, label, isActive, size = 32) {
   return L.divIcon({
     className: '',
-    html: `<div class="gr-vertex-marker" style="background:${color};${
+    html: `<div class="gr-vertex-marker" style="width:${size}px;height:${size}px;font-size:${Math.max(8, Math.round(size * 0.4))}px;background:${color};${
       isActive ? 'outline:3px solid rgba(255,255,255,0.55);outline-offset:2px;' : ''
     }">${label}</div>`,
-    iconSize: [28, 28],
-    iconAnchor: [14, 14],
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2],
   });
 }
 
-function edgeLabelDivIcon(text, color) {
-  return L.divIcon({
-    className: '',
-    html: `<div class="gr-edge-label" style="border-color:${color}66">${text}</div>`,
-    iconSize: null,
-    iconAnchor: [0, 0],
+function vertexLabelOffset(map, vertices, index, vertexSize) {
+  const current = map.latLngToLayerPoint([vertices[index].lat, vertices[index].lng]);
+  const neighbors = [vertices[index - 1], vertices[index + 1]].filter(Boolean);
+  if (neighbors.length === 0) return [0, -(vertexSize / 2 + 20)];
+
+  const directions = neighbors.map((neighbor) => {
+    const point = map.latLngToLayerPoint([neighbor.lat, neighbor.lng]);
+    const dx = point.x - current.x;
+    const dy = point.y - current.y;
+    const length = Math.hypot(dx, dy) || 1;
+    return [dx / length, dy / length];
   });
+  let awayX = -directions.reduce((sum, direction) => sum + direction[0], 0);
+  let awayY = -directions.reduce((sum, direction) => sum + direction[1], 0);
+  let awayLength = Math.hypot(awayX, awayY);
+
+  if (awayLength < 0.25) {
+    const [first, second] = neighbors;
+    const firstPoint = map.latLngToLayerPoint([first.lat, first.lng]);
+    const secondPoint = map.latLngToLayerPoint([second.lat, second.lng]);
+    const dx = secondPoint.x - firstPoint.x;
+    const dy = secondPoint.y - firstPoint.y;
+    const length = Math.hypot(dx, dy) || 1;
+    const side = index % 2 === 0 ? 1 : -1;
+    awayX = (-dy / length) * side;
+    awayY = (dx / length) * side;
+    awayLength = 1;
+  }
+
+  const distance = vertexSize / 2 + 20;
+  return [(awayX / awayLength) * distance, (awayY / awayLength) * distance];
+}
+
+function edgeLabelOffset(map, latlngs, middleIndex, distance, side) {
+  const start = map.latLngToLayerPoint(latlngs[Math.max(0, middleIndex - 1)]);
+  const end = map.latLngToLayerPoint(latlngs[Math.min(latlngs.length - 1, middleIndex + 1)]);
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const length = Math.hypot(dx, dy) || 1;
+  return [(-dy / length) * distance * side, (dx / length) * distance * side];
 }
 
 /**
@@ -181,7 +216,7 @@ function edgeLabelDivIcon(text, color) {
  * @param {(routeId: string, vertexId: string, lat: number, lng: number) => void} onDragEnd
  * @param {(routeId: string, vertexId: string) => void} onMarkerClick
  */
-export function renderRoute(route, isActiveRoute, onDragEnd, onMarkerClick) {
+export function renderRoute(route, isActiveRoute, onDragEnd, onMarkerClick, vertexSize = 32) {
   const { map } = registry;
   if (!map) return;
 
@@ -196,8 +231,17 @@ export function renderRoute(route, isActiveRoute, onDragEnd, onMarkerClick) {
     const label = `V${index + 1}`;
     const marker = L.marker([vertex.lat, vertex.lng], {
       draggable: true,
-      icon: vertexDivIcon(route.color, label, isActiveRoute),
+      icon: vertexDivIcon(route.color, label, isActiveRoute, vertexSize),
       title: vertex.name || label,
+    });
+    const tooltipContent = document.createElement('span');
+    tooltipContent.textContent = vertex.name || label;
+    marker.bindTooltip(tooltipContent, {
+      permanent: true,
+      direction: 'center',
+      offset: vertexLabelOffset(map, route.vertices, index, vertexSize),
+      className: 'gr-vertex-name-label',
+      opacity: 1,
     });
 
     marker.on('dragend', (e) => {
@@ -206,7 +250,8 @@ export function renderRoute(route, isActiveRoute, onDragEnd, onMarkerClick) {
     });
     marker.on('click', () => onMarkerClick(route.id, vertex.id));
 
-    registry.markerIndex[`${route.id}::${vertex.id}`] = marker;
+    const markerId = `${route.id}::${vertex.id}`;
+    registry.markerIndex[markerId] = marker;
     marker.addTo(markerLayer);
   });
 
@@ -230,13 +275,27 @@ export function renderRoute(route, isActiveRoute, onDragEnd, onMarkerClick) {
     polyline.addTo(polylineLayer);
 
     const midIndex = Math.floor(latlngs.length / 2);
-    const midPoint = latlngs[midIndex];
     const distanceLabel = `e${index + 1}: ${edge.distanceKm.toFixed(2)} km${edge.fallback ? ' *' : ''}`;
-    L.marker(midPoint, {
-      icon: edgeLabelDivIcon(distanceLabel, route.color),
+    const edgeLabelMarker = L.marker(latlngs[midIndex], {
+      icon: L.divIcon({
+        className: 'gr-edge-label-anchor',
+        html: '',
+        iconSize: [1, 1],
+        iconAnchor: [0.5, 0.5],
+      }),
       interactive: false,
       keyboard: false,
-    }).addTo(edgeLabelLayer);
+    });
+    const edgeLabelContent = document.createElement('span');
+    edgeLabelContent.textContent = distanceLabel;
+    edgeLabelMarker.bindTooltip(edgeLabelContent, {
+      permanent: true,
+      direction: 'center',
+      offset: edgeLabelOffset(map, latlngs, midIndex, 19, index % 2 === 0 ? 1 : -1),
+      className: 'gr-edge-label',
+      opacity: 1,
+    });
+    edgeLabelMarker.addTo(edgeLabelLayer);
   });
 
   if (isActiveRoute || true) {
