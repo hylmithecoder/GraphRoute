@@ -1,3 +1,5 @@
+import { conclusionMarkdown, conclusionSections } from './analysis.js';
+
 // ---------------------------------------------------------------------------
 // notation.js — turns a route's vertices/edges into copy-ready graph-theory
 // notation: the path sequence P_k = (V1, e1, V2, e2, ..., Vn), the total
@@ -106,11 +108,10 @@ export function comparisonMarkdown(routes) {
   routes.forEach((r) => {
     lines.push(`| ${r.shortName} — ${r.name} | ${r.vertices.length} | ${r.edges.length} | ${totalWeightKm(r).toFixed(2)} |`);
   });
-  const withDistance = routes.filter((r) => r.edges.length > 0);
-  if (withDistance.length) {
-    const shortest = withDistance.reduce((a, b) => (totalWeightKm(a) <= totalWeightKm(b) ? a : b));
+  const conclusion = conclusionMarkdown(routes);
+  if (conclusion) {
     lines.push('');
-    lines.push(`**Kesimpulan:** Rute dengan total jarak terpendek adalah **${shortest.shortName} (${shortest.name})** sejauh **${totalWeightKm(shortest).toFixed(2)} km**.`);
+    lines.push(conclusion);
   }
   return lines.join('\n');
 }
@@ -124,5 +125,12 @@ export function fullReportMarkdown(routes) {
 /** Full copy-ready LaTeX for ALL routes. */
 export function fullReportLatex(routes) {
   const blocks = routes.filter((r) => r.vertices.length > 0).map(routeLatex);
+  const sections = conclusionSections(routes);
+  if (sections.length) {
+    const items = sections.map(
+      (sec) => `  \\item \\textbf{${latexEscape(sec.title)}.} ${latexEscape(sec.paragraphs.join(' '))}`
+    );
+    blocks.push(['\\section*{Kesimpulan}', '\\begin{enumerate}', ...items, '\\end{enumerate}'].join('\n'));
+  }
   return blocks.join('\n\n');
 }

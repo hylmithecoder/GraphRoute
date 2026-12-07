@@ -173,3 +173,24 @@ body {
     transform: translateY(8px);
   }
 }
+
+/* Callout labels (vertex names + edge labels) placed by labelLayout.js */
+.gr-callout-anchor {
+  background: none;
+  border: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.gr-callout {
+  position: absolute;
+  display: block;
+  white-space: nowrap;
+  pointer-events: none;
+  text-align: center;
+}
+.gr-callout.gr-edge-label {
+  padding: 2px 6px;
+}
+.light-map {
+  --gr-leader-edge: #64748b;
+}
