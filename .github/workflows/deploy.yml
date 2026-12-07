@@ -34,9 +34,9 @@ jobs:
         run: npm ci --no-audit --no-fund
 
       # Builds the Astro site, embeds dist/ into a Bun server, compiles one binary.
-      # The server is Alpine Linux (musl), so the binary targets musl (needs `apk add libstdc++` there).
+      # The servertunnel host is Ubuntu (glibc), so build the glibc x64 target.
       - name: Build binary
-        run: make build BUN_TARGET=bun-linux-x64-musl
+        run: make build BUN_TARGET=bun-linux-x64
 
       - name: Deploy to servertunnel
         env:

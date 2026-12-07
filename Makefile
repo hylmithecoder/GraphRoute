@@ -1,6 +1,6 @@
 # Build a single self-contained binary that serves the static site.
 #   make build                                  -> native target
-#   make build BUN_TARGET=bun-linux-x64-musl    -> Alpine (servertunnel)
+#   make build BUN_TARGET=bun-linux-x64         -> servertunnel (Ubuntu, glibc)
 BUN_TARGET ?=
 BIN := build/graphroute
 
