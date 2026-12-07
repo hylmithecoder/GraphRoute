@@ -22,6 +22,10 @@ import {
   nextRequestVersion,
   isCurrentRequest,
   captureMapBlob,
+  captureMapJpeg,
+  getMapView,
+  setMapView,
+  withMapFrame,
 } from './mapRegistry.js';
 import { fetchOsrmRouteEdges, detectTurnVertices, haversineDistanceKm } from './geo.js';
 import {
@@ -111,6 +115,9 @@ export function graphApp() {
     turnMinSegmentKm: 0.3,
     detectingTurnsRouteId: null,
     capturingImage: false,
+    pdfBusy: false,
+    pdfProgress: '',
+    pdfIncludeMaps: true,
     cleanMode: false,
     mobileViewport: false,
     sidebarOpen: true,
@@ -368,7 +375,7 @@ export function graphApp() {
     },
 
     // ------------------------------------------------------------- render
-    renderActiveLayers() {
+    renderActiveLayers({ labels = true } = {}) {
       // Detach everything first, then attach exactly what the current
       // filter mode calls for. Re-rendering a route's own layers happens
       // separately in recomputeAndRender(routeId).
@@ -380,8 +387,9 @@ export function graphApp() {
           (routeId, vertexId, lat, lng) => this.onVertexDragEnd(routeId, vertexId, lat, lng),
           (routeId, vertexId) => this.onVertexMarkerClick(routeId, vertexId),
           this.vertexSize,
-          this.showVertexNames,
-          this.showEdgeRoadNames
+          labels && this.showVertexNames,
+          this.showEdgeRoadNames,
+          labels
         );
         showRoute(r.id);
       });
@@ -855,6 +863,106 @@ export function graphApp() {
         this.showToast('Gagal menyalin gambar — coba Unduh PNG');
       } finally {
         this.capturingImage = false;
+      }
+    },
+
+    // ---------------------------------------------------------- PDF report
+    get reportRoutes() {
+      return this.routes.filter((r) => r.vertices.length >= 2 && r.edges.length >= 1);
+    },
+
+    /**
+     * Take one figure per route (plus an overview of all routes) by switching
+     * the map to each view in turn, then put everything back as it was.
+     */
+    async captureReportFigures(routes) {
+      const saved = {
+        activeRouteId: this.activeRouteId,
+        filterMode: this.filterMode,
+        mapStyle: this.mapStyle,
+        view: getMapView(),
+      };
+      const figures = [];
+      // Fixed landscape frame: same look on any screen, labels large enough to print.
+      return withMapFrame(760, 520, async () => {
+        try {
+          // Light tiles print far better than the dark theme.
+          this.mapStyle = 'light';
+          setMapStyle('light');
+          await this.$nextTick();
+
+          if (routes.length > 1) {
+            this.pdfProgress = 'Mengambil gambar semua rute…';
+            this.filterMode = 'all';
+            // Labels from every route at once are unreadable: draw lines and
+            // vertex dots only, and let the PDF print a colour legend instead.
+            this.renderActiveLayers({ labels: false });
+            fitToAllRoutes(routes, false, 0.25);
+            figures.push({
+              caption: 'Perbandingan semua rute',
+              legend: routes.map((r) => ({ label: `${r.shortName} (${totalWeightKm(r).toFixed(2).replace('.', ',')} km)`, color: r.color })),
+              ...(await captureMapJpeg()),
+            });
+          }
+          for (const [i, route] of routes.entries()) {
+            this.pdfProgress = `Mengambil gambar ${route.shortName} (${i + 1}/${routes.length})…`;
+            this.activeRouteId = route.id;
+            this.filterMode = 'single';
+            this.renderActiveLayers();
+            fitToRoute(route, false, 0.25);
+            const name = route.name && !/^Rute \d+$/.test(route.name.trim()) ? ` — ${route.name.trim()}` : '';
+            const total = totalWeightKm(route).toFixed(2).replace('.', ',');
+            figures.push({ caption: `${route.shortName}${name} (${total} km)`, ...(await captureMapJpeg()) });
+          }
+        } finally {
+          this.activeRouteId = saved.activeRouteId;
+          this.filterMode = saved.filterMode;
+          this.mapStyle = saved.mapStyle;
+          setMapStyle(saved.mapStyle);
+          this.renderActiveLayers();
+          setMapView(saved.view);
+        }
+        return figures;
+      });
+    },
+
+    async downloadPdfReport() {
+      if (this.pdfBusy) return;
+      const routes = this.reportRoutes.map((r) => structuredCloneRoute(r));
+      if (!routes.length) {
+        this.showToast('Belum ada rute dengan minimal 2 simpul');
+        return;
+      }
+      this.pdfBusy = true;
+      this.pdfProgress = 'Menyiapkan laporan…';
+      try {
+        const { buildPdfReport } = await import('./report.js');
+        let figures = [];
+        if (this.pdfIncludeMaps) {
+          try {
+            figures = await this.captureReportFigures(routes);
+          } catch (err) {
+            console.error(err);
+            this.showToast('Gambar peta gagal diambil — PDF dibuat tanpa gambar');
+          }
+        }
+        this.pdfProgress = 'Menyusun PDF…';
+        const blob = buildPdfReport({ routes, figures });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `laporan-graphroute-${new Date().toISOString().slice(0, 10)}.pdf`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
+        this.showToast('Laporan PDF diunduh');
+      } catch (err) {
+        console.error(err);
+        this.showToast('Gagal membuat PDF');
+      } finally {
+        this.pdfBusy = false;
+        this.pdfProgress = '';
       }
     },
 

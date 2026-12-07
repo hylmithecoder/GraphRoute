@@ -20,7 +20,8 @@
 // ---------------------------------------------------------------------------
 
 import L from 'leaflet';
-import { toBlob } from 'html-to-image';
+import { toBlob, toJpeg } from 'html-to-image';
+import { layoutCallouts, samplePolylines } from './labelLayout.js';
 
 /** @type {{
  *   map: import('leaflet').Map | null,
@@ -47,6 +48,11 @@ export const registry = {
   markerIndex: {},
   // per-route counter used to discard stale async OSRM responses
   requestVersion: {},
+  // routeId -> callout descriptors (vertex names + edge labels) and their markers
+  labelItems: {},
+  // routeId -> array of polylines (arrays of [lat,lng]) used as label obstacles
+  routeLines: {},
+  vertexSize: 32,
 };
 
 // Tile Terang (OpenStreetMap standar - bersih & jelas untuk cetak laporan)
@@ -86,6 +92,10 @@ export function initMap(elementId, center, zoom, mapStyle, onMapClick) {
   });
 
   (mapStyle === 'light' ? registry.tileLight : registry.tileDark).addTo(map);
+
+  // Callout positions are in screen pixels, so re-run the layout whenever the
+  // view changes (zoom changes pixel distances; pan changes the visible edge).
+  map.on('zoomend moveend resize', scheduleLabelLayout);
 
   map.on('click', (e) => {
     if (typeof onMapClick === 'function') {
@@ -153,6 +163,8 @@ export function destroyRouteLayers(routeId) {
       delete registry.markerIndex[markerId];
     }
   });
+  delete registry.labelItems[routeId];
+  delete registry.routeLines[routeId];
 }
 
 function vertexDivIcon(color, label, isActive, size = 32) {
@@ -166,38 +178,29 @@ function vertexDivIcon(color, label, isActive, size = 32) {
   });
 }
 
-function vertexLabelOffset(map, vertices, index, vertexSize) {
-  const current = map.latLngToLayerPoint([vertices[index].lat, vertices[index].lng]);
-  const previous = vertices[index - 1];
-  const next = vertices[index + 1];
-  const from = previous
-    ? map.latLngToLayerPoint([previous.lat, previous.lng])
-    : current;
-  const to = next
-    ? map.latLngToLayerPoint([next.lat, next.lng])
-    : current;
-  let dx = to.x - from.x;
-  let dy = to.y - from.y;
-  let length = Math.hypot(dx, dy);
-
-  if (length < 0.01) {
-    dx = 1;
-    dy = 0;
-    length = 1;
+/**
+ * The point halfway along a polyline (by length, not by vertex count — a
+ * 2-point edge must label its middle, not its end), plus the segment it lies
+ * on so the label can sit perpendicular to the road there.
+ */
+function polylineMidpoint(latlngs) {
+  if (latlngs.length < 2) return { point: latlngs[0], prev: latlngs[0], next: latlngs[0] };
+  const kx = Math.cos((latlngs[0][0] * Math.PI) / 180); // shrink lng by latitude
+  const segLen = (a, b) => Math.hypot(b[0] - a[0], (b[1] - a[1]) * kx);
+  let total = 0;
+  for (let i = 1; i < latlngs.length; i++) total += segLen(latlngs[i - 1], latlngs[i]);
+  let half = total / 2;
+  for (let i = 1; i < latlngs.length; i++) {
+    const a = latlngs[i - 1];
+    const b = latlngs[i];
+    const len = segLen(a, b);
+    if (half <= len || i === latlngs.length - 1) {
+      const t = len ? Math.min(1, half / len) : 0;
+      return { point: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], prev: a, next: b };
+    }
+    half -= len;
   }
-
-  const side = index % 2 === 0 ? -1 : 1;
-  const distance = vertexSize / 2 + 32;
-  return [(-dy / length) * distance * side, (dx / length) * distance * side];
-}
-
-function edgeLabelOffset(map, latlngs, middleIndex, distance, side) {
-  const start = map.latLngToLayerPoint(latlngs[Math.max(0, middleIndex - 1)]);
-  const end = map.latLngToLayerPoint(latlngs[Math.min(latlngs.length - 1, middleIndex + 1)]);
-  const dx = end.x - start.x;
-  const dy = end.y - start.y;
-  const length = Math.hypot(dx, dy) || 1;
-  return [(-dy / length) * distance * side, (dx / length) * distance * side];
+  return { point: latlngs[0], prev: latlngs[0], next: latlngs[1] };
 }
 
 /**
@@ -218,7 +221,8 @@ export function renderRoute(
   onMarkerClick,
   vertexSize = 32,
   showVertexNames = true,
-  showEdgeRoadNames = true
+  showEdgeRoadNames = true,
+  showEdgeLabels = true
 ) {
   const { map } = registry;
   if (!map) return;
@@ -228,7 +232,10 @@ export function renderRoute(
 
   const markerLayer = registry.markerLayers[route.id];
   const polylineLayer = registry.polylineLayers[route.id];
-  const edgeLabelLayer = registry.edgeLabelLayers[route.id];
+  const labelLayer = registry.edgeLabelLayers[route.id];
+  const labelItems = [];
+  const routeLines = [];
+  registry.vertexSize = vertexSize;
 
   route.vertices.forEach((vertex, index) => {
     const label = `V${index + 1}`;
@@ -238,14 +245,16 @@ export function renderRoute(
       title: vertex.name || label,
     });
     if (showVertexNames) {
-      const tooltipContent = document.createElement('span');
-      tooltipContent.textContent = vertex.name || label;
-      marker.bindTooltip(tooltipContent, {
-        permanent: true,
-        direction: 'center',
-        offset: vertexLabelOffset(map, route.vertices, index, vertexSize),
-        className: 'gr-vertex-name-label',
-        opacity: 1,
+      const prev = route.vertices[index - 1];
+      const next = route.vertices[index + 1];
+      labelItems.push({
+        kind: 'vertex',
+        index,
+        latlng: [vertex.lat, vertex.lng],
+        prev: prev ? [prev.lat, prev.lng] : null,
+        next: next ? [next.lat, next.lng] : null,
+        lines: [vertex.name || label],
+        color: route.color,
       });
     }
 
@@ -279,41 +288,186 @@ export function renderRoute(
     });
     polyline.addTo(polylineLayer);
 
-    const midIndex = Math.floor(latlngs.length / 2);
+    routeLines.push(latlngs);
+
+    const mid = polylineMidpoint(latlngs);
+    if (!showEdgeLabels) return;
     const roadName = showEdgeRoadNames ? (edge.roadName || '').trim() : '';
     const distanceText = `e${index + 1}: ${edge.distanceKm.toFixed(2)} km${edge.fallback ? ' *' : ''}`;
-    const edgeLabelMarker = L.marker(latlngs[midIndex], {
-      icon: L.divIcon({
-        className: 'gr-edge-label-anchor',
-        html: '',
-        iconSize: [1, 1],
-        iconAnchor: [0.5, 0.5],
-      }),
-      interactive: false,
-      keyboard: false,
+    labelItems.push({
+      kind: 'edge',
+      index,
+      latlng: mid.point,
+      prev: mid.prev,
+      next: mid.next,
+      lines: roadName ? [distanceText, roadName] : [distanceText],
+      color: route.color,
     });
-    const edgeLabelContent = document.createElement('span');
-    edgeLabelContent.textContent = distanceText;
-    if (roadName) {
-      const roadLine = document.createElement('span');
-      roadLine.className = 'gr-edge-road';
-      roadLine.textContent = roadName;
-      edgeLabelContent.appendChild(roadLine);
-    }
-    edgeLabelMarker.bindTooltip(edgeLabelContent, {
-      permanent: true,
-      direction: 'center',
-      offset: edgeLabelOffset(map, latlngs, midIndex, 26, index % 2 === 0 ? 1 : -1),
-      className: 'gr-edge-label',
-      opacity: 1,
-    });
-    edgeLabelMarker.addTo(edgeLabelLayer);
   });
 
-  if (isActiveRoute || true) {
-    // layers are attached/detached by the caller based on filter mode;
-    // creating them here is cheap and keeps this function idempotent.
+  labelItems.forEach((item) => {
+    item.marker = L.marker(item.latlng, {
+      icon: L.divIcon({ className: 'gr-callout-anchor', html: '', iconSize: [0, 0], iconAnchor: [0, 0] }),
+      interactive: false,
+      keyboard: false,
+      zIndexOffset: 500,
+    });
+    item.marker.addTo(labelLayer);
+  });
+  registry.labelItems[route.id] = labelItems;
+  registry.routeLines[route.id] = routeLines;
+  scheduleLabelLayout();
+}
+
+// ---------------------------------------------------------------------------
+// Callout labels: every vertex name and edge label is a box placed around its
+// anchor by labelLayout.js so labels never stack on top of each other, with a
+// leader line (an arrow for vertices) pointing back to what it describes.
+// ---------------------------------------------------------------------------
+
+const measureCache = new Map();
+let measureHost = null;
+let layoutFrame = 0;
+
+function buildLabelElement(item) {
+  const el = document.createElement('div');
+  el.className = `gr-callout ${item.kind === 'vertex' ? 'gr-vertex-name-label' : 'gr-edge-label'}`;
+  item.lines.forEach((text, i) => {
+    const span = document.createElement('span');
+    if (i > 0) span.className = 'gr-edge-road';
+    span.textContent = text;
+    el.appendChild(span);
+  });
+  return el;
+}
+
+function measureLabel(item) {
+  const key = `${item.kind}|${item.lines.join('|')}`;
+  if (measureCache.has(key)) return measureCache.get(key);
+  if (!measureHost) {
+    measureHost = document.createElement('div');
+    measureHost.style.cssText = 'position:absolute;left:-10000px;top:0;visibility:hidden;pointer-events:none;';
+    document.body.appendChild(measureHost);
   }
+  const el = buildLabelElement(item);
+  measureHost.appendChild(el);
+  const size = { w: Math.ceil(el.offsetWidth), h: Math.ceil(el.offsetHeight) };
+  el.remove();
+  if (size.w > 0) measureCache.set(key, size);
+  return size;
+}
+
+function svgEl(tag, attrs) {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, String(v)));
+  return el;
+}
+
+function calloutIcon(item, placement, anchor) {
+  const wrap = document.createElement('div');
+  wrap.style.cssText = 'position:relative;width:0;height:0;';
+
+  if (placement.leader) {
+    const { from, to } = placement.leader;
+    const svg = svgEl('svg', { class: 'gr-leader', width: 1, height: 1 });
+    svg.style.cssText = 'position:absolute;left:0;top:0;overflow:visible;pointer-events:none;';
+    const x1 = from.x - anchor.x;
+    const y1 = from.y - anchor.y;
+    const x2 = to.x - anchor.x;
+    const y2 = to.y - anchor.y;
+    const stroke = item.kind === 'vertex' ? item.color : 'var(--gr-leader-edge, #94a3b8)';
+    svg.appendChild(svgEl('line', { x1, y1, x2, y2, stroke, 'stroke-width': 1.75, 'stroke-linecap': 'round' }));
+    if (item.kind === 'vertex') {
+      // Arrowhead pointing at the vertex.
+      const len = Math.hypot(x2 - x1, y2 - y1) || 1;
+      const ux = (x2 - x1) / len;
+      const uy = (y2 - y1) / len;
+      const size = 7;
+      const bx = x2 - ux * size;
+      const by = y2 - uy * size;
+      const points = [
+        `${x2},${y2}`,
+        `${bx - uy * size * 0.55},${by + ux * size * 0.55}`,
+        `${bx + uy * size * 0.55},${by - ux * size * 0.55}`,
+      ].join(' ');
+      svg.appendChild(svgEl('polygon', { points, fill: item.color }));
+    } else {
+      svg.appendChild(svgEl('circle', { cx: x2, cy: y2, r: 2.5, fill: stroke }));
+    }
+    wrap.appendChild(svg);
+  }
+
+  const label = buildLabelElement(item);
+  label.style.left = `${placement.box.x - anchor.x}px`;
+  label.style.top = `${placement.box.y - anchor.y}px`;
+  wrap.appendChild(label);
+
+  return L.divIcon({ className: 'gr-callout-anchor', html: wrap, iconSize: [0, 0], iconAnchor: [0, 0] });
+}
+
+/** Re-place every visible callout. Runs synchronously (also used before screenshots). */
+export function layoutLabels() {
+  const { map } = registry;
+  if (!map) return;
+  const size = map.getSize();
+  const vs = registry.vertexSize || 32;
+  const toPoint = (ll) => map.latLngToContainerPoint(ll);
+
+  const visibleIds = Object.keys(registry.labelItems).filter((id) => {
+    const layer = registry.edgeLabelLayers[id];
+    return layer && map.hasLayer(layer);
+  });
+
+  // Obstacles: every visible vertex circle and every visible route line.
+  const circles = [];
+  Object.keys(registry.markerLayers).forEach((id) => {
+    const layer = registry.markerLayers[id];
+    if (!layer || !map.hasLayer(layer)) return;
+    layer.eachLayer((m) => {
+      const p = toPoint(m.getLatLng());
+      circles.push({ x: p.x, y: p.y, r: vs / 2 + 4 });
+    });
+  });
+  const lines = visibleIds.flatMap((id) => (registry.routeLines[id] || []).map((line) => line.map(toPoint)));
+  const linePoints = samplePolylines(lines, 10);
+
+  // Vertex names first (they matter most), then edge labels.
+  const items = [
+    ...visibleIds.flatMap((id) => registry.labelItems[id].filter((i) => i.kind === 'vertex')),
+    ...visibleIds.flatMap((id) => registry.labelItems[id].filter((i) => i.kind === 'edge')),
+  ];
+  if (!items.length) return;
+
+  const requests = items.map((item) => {
+    const anchor = toPoint(item.latlng);
+    const a = item.prev ? toPoint(item.prev) : anchor;
+    const b = item.next ? toPoint(item.next) : anchor;
+    let dx = b.x - a.x;
+    let dy = b.y - a.y;
+    if (Math.hypot(dx, dy) < 0.01) {
+      dx = 1;
+      dy = 0;
+    }
+    const side = item.index % 2 === 0 ? -1 : 1;
+    const { w, h } = measureLabel(item);
+    return {
+      anchor,
+      w,
+      h,
+      prefer: { x: -dy * side, y: dx * side },
+      gap: item.kind === 'vertex' ? vs / 2 + 14 : 6,
+      anchorRadius: item.kind === 'vertex' ? vs / 2 + 3 : 0,
+    };
+  });
+
+  const placements = layoutCallouts(requests, { circles, linePoints, width: size.x, height: size.y });
+  items.forEach((item, i) => item.marker.setIcon(calloutIcon(item, placements[i], requests[i].anchor)));
+}
+
+export function scheduleLabelLayout() {
+  if (typeof window === 'undefined') return;
+  cancelAnimationFrame(layoutFrame);
+  layoutFrame = requestAnimationFrame(() => layoutLabels());
 }
 
 /** Attach a route's layers to the map (used by filter-mode switching). */
@@ -326,6 +480,7 @@ export function showRoute(routeId) {
       if (layer && !map.hasLayer(layer)) layer.addTo(map);
     }
   );
+  scheduleLabelLayout();
 }
 
 /** Detach a route's layers from the map without destroying them. */
@@ -337,21 +492,38 @@ export function hideRoute(routeId) {
       if (layer && map.hasLayer(layer)) map.removeLayer(layer);
     }
   );
+  scheduleLabelLayout();
 }
 
-export function fitToRoute(route) {
+export function fitToRoute(route, animate = true, snap = null) {
   const { map } = registry;
   if (!map || !route.vertices.length) return;
-  const bounds = L.latLngBounds(route.vertices.map((v) => [v.lat, v.lng]));
-  map.fitBounds(bounds, { padding: [64, 64], maxZoom: 16 });
+  const points = [
+    ...route.vertices.map((v) => [v.lat, v.lng]),
+    ...(route.edges || []).flatMap((e) => e.geometry || []),
+  ];
+  const bounds = L.latLngBounds(points);
+  fitWithSnap(map, bounds, animate, snap);
 }
 
-export function fitToAllRoutes(routes) {
+/** fitBounds, optionally with finer zoom steps so the route fills the frame. */
+function fitWithSnap(map, bounds, animate, snap) {
+  const previous = map.options.zoomSnap;
+  if (snap) map.options.zoomSnap = snap;
+  map.fitBounds(bounds, { padding: [56, 56], maxZoom: 17, animate });
+  map.options.zoomSnap = previous;
+}
+
+export function fitToAllRoutes(routes, animate = true, snap = null) {
   const { map } = registry;
   const allVertices = routes.flatMap((r) => r.vertices);
   if (!map || !allVertices.length) return;
-  const bounds = L.latLngBounds(allVertices.map((v) => [v.lat, v.lng]));
-  map.fitBounds(bounds, { padding: [64, 64], maxZoom: 16 });
+  const points = [
+    ...allVertices.map((v) => [v.lat, v.lng]),
+    ...routes.flatMap((r) => (r.edges || []).flatMap((e) => e.geometry || [])),
+  ];
+  const bounds = L.latLngBounds(points);
+  fitWithSnap(map, bounds, animate, snap);
 }
 
 export function nextRequestVersion(routeId) {
@@ -388,6 +560,7 @@ export async function captureMapBlob({ pixelRatio = 2, backgroundColor = '#0a0f1
   const { map } = registry;
   if (!map) throw new Error('Peta belum siap.');
   await waitForTiles();
+  layoutLabels();
   const container = map.getContainer();
   const blob = await toBlob(container, {
     pixelRatio,
@@ -399,4 +572,54 @@ export async function captureMapBlob({ pixelRatio = 2, backgroundColor = '#0a0f1
   });
   if (!blob) throw new Error('Gagal membuat gambar.');
   return blob;
+}
+
+/** Current map view as a JPEG data URL (smaller than PNG — used for the PDF). */
+export async function captureMapJpeg({ pixelRatio = 2, quality = 0.88, backgroundColor = '#ffffff' } = {}) {
+  const { map } = registry;
+  if (!map) throw new Error('Peta belum siap.');
+  // Give Leaflet a moment to request tiles for a view that just changed.
+  await new Promise((r) => setTimeout(r, 350));
+  await waitForTiles(6000);
+  layoutLabels();
+  const container = map.getContainer();
+  const dataUrl = await toJpeg(container, {
+    pixelRatio,
+    quality,
+    backgroundColor,
+    filter: (node) => !(node.classList && node.classList.contains('leaflet-control-zoom')),
+  });
+  return { dataUrl, width: container.clientWidth, height: container.clientHeight };
+}
+
+export function getMapView() {
+  const { map } = registry;
+  if (!map) return null;
+  const c = map.getCenter();
+  return { center: [c.lat, c.lng], zoom: map.getZoom() };
+}
+
+export function setMapView(view) {
+  const { map } = registry;
+  if (!map || !view) return;
+  map.setView(view.center, view.zoom, { animate: false });
+}
+
+/**
+ * Run `fn` with the map container temporarily set to a fixed pixel size, so
+ * report figures have the same aspect and label scale on every screen.
+ */
+export async function withMapFrame(width, height, fn) {
+  const { map } = registry;
+  if (!map) return fn();
+  const el = map.getContainer();
+  const saved = el.getAttribute('style') || '';
+  el.style.cssText = `${saved};width:${width}px;height:${height}px;right:auto;bottom:auto;`;
+  map.invalidateSize({ animate: false });
+  try {
+    return await fn();
+  } finally {
+    el.setAttribute('style', saved);
+    map.invalidateSize({ animate: false });
+  }
 }
