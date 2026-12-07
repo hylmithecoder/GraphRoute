@@ -26,6 +26,7 @@ import {
   getMapView,
   setMapView,
   withMapFrame,
+  figureFrameFor,
 } from './mapRegistry.js';
 import { fetchOsrmRouteEdges, detectTurnVertices, haversineDistanceKm } from './geo.js';
 import {
@@ -375,7 +376,7 @@ export function graphApp() {
     },
 
     // ------------------------------------------------------------- render
-    renderActiveLayers({ labels = true } = {}) {
+    renderActiveLayers({ labels = true, compact = false } = {}) {
       // Detach everything first, then attach exactly what the current
       // filter mode calls for. Re-rendering a route's own layers happens
       // separately in recomputeAndRender(routeId).
@@ -389,7 +390,8 @@ export function graphApp() {
           this.vertexSize,
           labels && this.showVertexNames,
           this.showEdgeRoadNames,
-          labels
+          labels,
+          compact
         );
         showRoute(r.id);
       });
@@ -872,8 +874,9 @@ export function graphApp() {
     },
 
     /**
-     * Take one figure per route (plus an overview of all routes) by switching
-     * the map to each view in turn, then put everything back as it was.
+     * Take one full-page figure per route by switching the map to each route
+     * in turn (light tiles, a frame shaped like the route, compact edge
+     * labels), then put the map back exactly as it was.
      */
     async captureReportFigures(routes) {
       const saved = {
@@ -883,47 +886,36 @@ export function graphApp() {
         view: getMapView(),
       };
       const figures = [];
-      // Fixed landscape frame: same look on any screen, labels large enough to print.
-      return withMapFrame(760, 520, async () => {
-        try {
-          // Light tiles print far better than the dark theme.
-          this.mapStyle = 'light';
-          setMapStyle('light');
-          await this.$nextTick();
+      try {
+        // Light tiles print far better than the dark theme.
+        this.mapStyle = 'light';
+        setMapStyle('light');
+        await this.$nextTick();
 
-          if (routes.length > 1) {
-            this.pdfProgress = 'Mengambil gambar semua rute…';
-            this.filterMode = 'all';
-            // Labels from every route at once are unreadable: draw lines and
-            // vertex dots only, and let the PDF print a colour legend instead.
-            this.renderActiveLayers({ labels: false });
-            fitToAllRoutes(routes, false, 0.25);
-            figures.push({
-              caption: 'Perbandingan semua rute',
-              legend: routes.map((r) => ({ label: `${r.shortName} (${totalWeightKm(r).toFixed(2).replace('.', ',')} km)`, color: r.color })),
-              ...(await captureMapJpeg()),
-            });
-          }
-          for (const [i, route] of routes.entries()) {
-            this.pdfProgress = `Mengambil gambar ${route.shortName} (${i + 1}/${routes.length})…`;
+        for (const [i, route] of routes.entries()) {
+          this.pdfProgress = `Mengambil gambar ${route.shortName} (${i + 1}/${routes.length})…`;
+          const frame = figureFrameFor(route);
+          const figure = await withMapFrame(frame.width, frame.height, async () => {
             this.activeRouteId = route.id;
             this.filterMode = 'single';
-            this.renderActiveLayers();
+            // Road names are in the tables; on the map, "e1: 520 m" keeps it readable.
+            this.renderActiveLayers({ compact: true });
             fitToRoute(route, false, 0.25);
-            const name = route.name && !/^Rute \d+$/.test(route.name.trim()) ? ` — ${route.name.trim()}` : '';
-            const total = totalWeightKm(route).toFixed(2).replace('.', ',');
-            figures.push({ caption: `${route.shortName}${name} (${total} km)`, ...(await captureMapJpeg()) });
-          }
-        } finally {
-          this.activeRouteId = saved.activeRouteId;
-          this.filterMode = saved.filterMode;
-          this.mapStyle = saved.mapStyle;
-          setMapStyle(saved.mapStyle);
-          this.renderActiveLayers();
-          setMapView(saved.view);
+            return captureMapJpeg();
+          });
+          const name = route.name && !/^Rute \d+$/.test(route.name.trim()) ? ` — ${route.name.trim()}` : '';
+          const total = totalWeightKm(route).toFixed(2).replace('.', ',');
+          figures.push({ caption: `${route.shortName}${name} (${total} km)`, ...figure });
         }
-        return figures;
-      });
+      } finally {
+        this.activeRouteId = saved.activeRouteId;
+        this.filterMode = saved.filterMode;
+        this.mapStyle = saved.mapStyle;
+        setMapStyle(saved.mapStyle);
+        this.renderActiveLayers();
+        setMapView(saved.view);
+      }
+      return figures;
     },
 
     async downloadPdfReport() {

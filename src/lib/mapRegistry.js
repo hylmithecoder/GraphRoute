@@ -178,6 +178,11 @@ function vertexDivIcon(color, label, isActive, size = 32) {
   });
 }
 
+/** 1.3245 km -> "1.325" (metres, Indonesian thousands separator). */
+export function formatMeters(km) {
+  return String(Math.round(km * 1000)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+}
+
 /**
  * The point halfway along a polyline (by length, not by vertex count — a
  * 2-point edge must label its middle, not its end), plus the segment it lies
@@ -222,7 +227,8 @@ export function renderRoute(
   vertexSize = 32,
   showVertexNames = true,
   showEdgeRoadNames = true,
-  showEdgeLabels = true
+  showEdgeLabels = true,
+  compactEdgeLabels = false
 ) {
   const { map } = registry;
   if (!map) return;
@@ -293,14 +299,16 @@ export function renderRoute(
     const mid = polylineMidpoint(latlngs);
     if (!showEdgeLabels) return;
     const roadName = showEdgeRoadNames ? (edge.roadName || '').trim() : '';
-    const distanceText = `e${index + 1}: ${edge.distanceKm.toFixed(2)} km${edge.fallback ? ' *' : ''}`;
+    const distanceText = compactEdgeLabels
+      ? `e${index + 1}: ${formatMeters(edge.distanceKm)} m${edge.fallback ? ' *' : ''}`
+      : `e${index + 1}: ${edge.distanceKm.toFixed(2)} km${edge.fallback ? ' *' : ''}`;
     labelItems.push({
       kind: 'edge',
       index,
       latlng: mid.point,
       prev: mid.prev,
       next: mid.next,
-      lines: roadName ? [distanceText, roadName] : [distanceText],
+      lines: roadName && !compactEdgeLabels ? [distanceText, roadName] : [distanceText],
       color: route.color,
     });
   });
@@ -540,16 +548,35 @@ export function isCurrentRequest(routeId, version) {
 // Tile layers are created with crossOrigin so the canvas isn't tainted.
 // ---------------------------------------------------------------------------
 
-function waitForTiles(timeoutMs = 4000) {
+/**
+ * Resolve once every tile in view has finished loading: no tile layer is
+ * loading and every tile <img> is complete, for a short quiet period (Leaflet
+ * may start a second batch right after the first one finishes).
+ */
+function waitForTiles(timeoutMs = 12000, quietMs = 400) {
   const { map } = registry;
   if (!map) return Promise.resolve();
-  const loading = [];
-  map.eachLayer((layer) => {
-    if (layer instanceof L.TileLayer && typeof layer.isLoading === 'function' && layer.isLoading()) {
-      loading.push(new Promise((resolve) => layer.once('load', resolve)));
-    }
+  const container = map.getContainer();
+  const busy = () => {
+    let loading = false;
+    map.eachLayer((layer) => {
+      if (layer instanceof L.TileLayer && typeof layer.isLoading === 'function' && layer.isLoading()) loading = true;
+    });
+    if (loading) return true;
+    return [...container.querySelectorAll('img.leaflet-tile')].some((img) => !img.complete);
+  };
+  return new Promise((resolve) => {
+    const started = Date.now();
+    let quietSince = null;
+    const tick = () => {
+      const now = Date.now();
+      if (busy()) quietSince = null;
+      else if (quietSince === null) quietSince = now;
+      if ((quietSince !== null && now - quietSince >= quietMs) || now - started >= timeoutMs) resolve();
+      else setTimeout(tick, 100);
+    };
+    tick();
   });
-  return Promise.race([Promise.all(loading), new Promise((r) => setTimeout(r, timeoutMs))]);
 }
 
 /**
@@ -579,8 +606,8 @@ export async function captureMapJpeg({ pixelRatio = 2, quality = 0.88, backgroun
   const { map } = registry;
   if (!map) throw new Error('Peta belum siap.');
   // Give Leaflet a moment to request tiles for a view that just changed.
-  await new Promise((r) => setTimeout(r, 350));
-  await waitForTiles(6000);
+  await new Promise((r) => setTimeout(r, 400));
+  await waitForTiles(12000);
   layoutLabels();
   const container = map.getContainer();
   const dataUrl = await toJpeg(container, {
@@ -622,4 +649,26 @@ export async function withMapFrame(width, height, fn) {
     el.setAttribute('style', saved);
     map.invalidateSize({ animate: false });
   }
+}
+
+/**
+ * Pixel frame for a report figure that matches the route's shape (a route
+ * running north-south gets a portrait frame), with a roughly constant area so
+ * labels print at the same size for every route.
+ */
+export function figureFrameFor(route, area = 760000) {
+  const pts = [
+    ...route.vertices.map((v) => [v.lat, v.lng]),
+    ...(route.edges || []).flatMap((e) => e.geometry || []),
+  ];
+  if (!pts.length) return { width: 860, height: 860 };
+  const lats = pts.map((p) => p[0]);
+  const lngs = pts.map((p) => p[1]);
+  const midLat = (Math.min(...lats) + Math.max(...lats)) / 2;
+  const h = Math.max(...lats) - Math.min(...lats);
+  const w = (Math.max(...lngs) - Math.min(...lngs)) * Math.cos((midLat * Math.PI) / 180);
+  // Height/width, kept within what fits an A4 page (170 x ~235 mm).
+  const aspect = Math.min(1.38, Math.max(0.62, w > 0 ? h / w : 1.38));
+  const width = Math.round(Math.sqrt(area / aspect));
+  return { width, height: Math.round(width * aspect) };
 }

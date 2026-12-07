@@ -18,7 +18,7 @@ const CELL = 24; // spatial-hash cell size (px) for route-line sample points
 
 const LABEL_OVERLAP = 5000; // covering another label: never, if any other spot exists
 const HARD = 1000; // covering a vertex
-const OUTSIDE = 400; // leaving the visible map
+const OUTSIDE = 8000; // leaving the visible map (would be cut off): worst of all
 const LINE_HIT = 6; // per route-line sample point covered
 const LEADER_CROSS = 700; // leader line crossing an already placed label
 const LEADER_VERTEX = 350; // leader line running over a vertex circle

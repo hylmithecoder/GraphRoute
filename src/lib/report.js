@@ -7,7 +7,7 @@
 
 import { jsPDF } from 'jspdf';
 import { autoTable } from 'jspdf-autotable';
-import { analyzeRoutes, conclusionSections, fmt } from './analysis.js';
+import { analyzeRoutes, conclusionSections, fmt, fmtM } from './analysis.js';
 
 const PAGE = { w: 210, h: 297, margin: 20 };
 const BODY = 11;
@@ -167,69 +167,58 @@ export function buildPdfReport({ routes, figures = [], title = 'Laporan Analisis
     return doc.output('blob');
   }
 
-  // ---- Figures --------------------------------------------------------------
-  if (figures.length) heading('Peta Rute');
-  figures.forEach((fig) => {
-    const ratio = fig.height / fig.width;
-    let w = usable;
-    let h = w * ratio;
-    const maxH = fig.legend ? 104 : 112; // two figures fit on one A4 page
-    if (h > maxH) {
-      h = maxH;
-      w = h / ratio;
-    }
-    ensure(h + 12 + (fig.legend ? 7 : 0));
-    const x = PAGE.margin + (usable - w) / 2;
-    doc.addImage(fig.dataUrl, 'JPEG', x, y, w, h, undefined, 'FAST');
-    doc.setDrawColor(160);
-    doc.setLineWidth(0.2);
-    doc.rect(x, y, w, h);
-    y += h + 4;
-    if (fig.legend) {
-      // Colour key for the overview figure (labels are left off there).
-      doc.setFontSize(9);
-      doc.setFont('times', 'normal');
-      const items = fig.legend.map((l) => ({ ...l, text: pdfText(l.label) }));
-      const itemW = items.map((l) => 6 + doc.getTextWidth(l.text) + 6);
-      let lx = PAGE.w / 2 - itemW.reduce((s2, v) => s2 + v, 0) / 2;
-      items.forEach((l, k) => {
-        const [r, g, b] = hexToRgb(l.color);
-        doc.setFillColor(r, g, b);
-        doc.rect(lx, y - 2.6, 4, 2.6, 'F');
-        doc.setTextColor(0);
-        doc.text(l.text, lx + 5.5, y);
-        lx += itemW[k];
-      });
-      y += 5;
-    }
-    figureNo += 1;
-    caption(`Gambar ${figureNo}. ${fig.caption}`);
-    y += 2;
-  });
-
   // ---- Comparison table ----------------------------------------------------
   heading('Rekapitulasi Rute');
   tableNo += 1;
   caption(`Tabel ${tableNo}. Perbandingan bobot setiap rute`);
   const rankOf = new Map(analysis.ranked.map((r) => [r.route.id, r.rank]));
   table(
-    ['Rute', 'Lintasan (V1 -> Vn)', '|V|', '|E|', 'Total (km)', 'Peringkat'],
+    ['Rute', 'Lintasan (V1 -> Vn)', '|V|', '|E|', 'Total (km)', 'Total (m)', 'Peringkat'],
     usableRoutes.map((r) => [
       r.shortName,
       r.vertices.map(vertexName).join(' -> '),
       String(r.vertices.length),
       String(r.edges.length),
       fmt(totalKm(r)),
+      fmtM(totalKm(r)),
       String(rankOf.get(r.id) || '-'),
     ]),
     {
       0: { halign: 'center', cellWidth: 13 },
       2: { halign: 'center', cellWidth: 11 },
       3: { halign: 'center', cellWidth: 11 },
-      4: { halign: 'center', cellWidth: 20, fontStyle: 'bold' },
+      4: { halign: 'center', cellWidth: 18, fontStyle: 'bold' },
       5: { halign: 'center', cellWidth: 18 },
+      6: { halign: 'center', cellWidth: 17 },
     }
   );
+
+  // ---- Figures: one route per page, as large as the page allows ----------
+  figures.forEach((fig) => {
+    doc.addPage();
+    y = PAGE.margin;
+    const ratio = fig.height / fig.width;
+    const maxH = bottom - PAGE.margin - 14; // leave room for the caption
+    let w = usable;
+    let h = w * ratio;
+    if (h > maxH) {
+      h = maxH;
+      w = h / ratio;
+    }
+    const x = PAGE.margin + (usable - w) / 2;
+    doc.addImage(fig.dataUrl, 'JPEG', x, y, w, h, undefined, 'FAST');
+    doc.setDrawColor(160);
+    doc.setLineWidth(0.2);
+    doc.rect(x, y, w, h);
+    y += h + 6;
+    figureNo += 1;
+    caption(`Gambar ${figureNo}. ${fig.caption}`);
+  });
+
+  if (figures.length) {
+    doc.addPage();
+    y = PAGE.margin;
+  }
 
   // ---- Per-route edge tables -----------------------------------------------
   // Don't leave the section heading alone at the bottom of a page.
@@ -248,15 +237,20 @@ export function buildPdfReport({ routes, figures = [], title = 'Laporan Analisis
     tableNo += 1;
     caption(`Tabel ${tableNo}. Simpul dan sisi pada ${r.shortName}`);
     table(
-      ['Sisi', 'Dari', 'Ke', 'Nama Jalan', 'w(e) (km)'],
+      ['Sisi', 'Dari', 'Ke', 'Nama Jalan', 'w(e) (km)', 'Jarak (m)'],
       r.edges.map((e, i) => [
         `e${i + 1}`,
         `V${i + 1} ${vertexName(r.vertices[i], i)}`,
         `V${i + 2} ${vertexName(r.vertices[i + 1], i + 1)}`,
         (e.roadName || '').trim() || '-',
         `${fmt(e.distanceKm)}${e.fallback ? ' *' : ''}`,
-      ]).concat([[{ content: 'Total bobot', colSpan: 4, styles: { halign: 'right', fontStyle: 'bold' } }, { content: fmt(totalKm(r)), styles: { fontStyle: 'bold' } }]]),
-      { 0: { halign: 'center', cellWidth: 12 }, 4: { halign: 'center', cellWidth: 20 } }
+        fmtM(e.distanceKm),
+      ]).concat([[
+        { content: 'Total bobot', colSpan: 4, styles: { halign: 'right', fontStyle: 'bold' } },
+        { content: fmt(totalKm(r)), styles: { fontStyle: 'bold' } },
+        { content: fmtM(totalKm(r)), styles: { fontStyle: 'bold' } },
+      ]]),
+      { 0: { halign: 'center', cellWidth: 11 }, 4: { halign: 'center', cellWidth: 18 }, 5: { halign: 'center', cellWidth: 18 } }
     );
   });
   if (usableRoutes.some((r) => r.edges.some((e) => e.fallback))) {
