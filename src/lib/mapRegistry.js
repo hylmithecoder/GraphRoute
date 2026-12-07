@@ -20,6 +20,7 @@
 // ---------------------------------------------------------------------------
 
 import L from 'leaflet';
+import { toBlob } from 'html-to-image';
 
 /** @type {{
  *   map: import('leaflet').Map | null,
@@ -75,11 +76,13 @@ export function initMap(elementId, center, zoom, mapStyle, onMapClick) {
     attribution: TILE_ATTRIBUTION,
     maxZoom: 20,
     subdomains: 'abcd',
+    crossOrigin: 'anonymous',
   });
   registry.tileLight = L.tileLayer(TILE_LIGHT_URL, {
     attribution: TILE_ATTRIBUTION,
     maxZoom: 20,
     subdomains: 'abcd',
+    crossOrigin: 'anonymous',
   });
 
   (mapStyle === 'light' ? registry.tileLight : registry.tileDark).addTo(map);
@@ -358,4 +361,42 @@ export function nextRequestVersion(routeId) {
 
 export function isCurrentRequest(routeId, version) {
   return registry.requestVersion[routeId] === version;
+}
+
+// ---------------------------------------------------------------------------
+// Screenshot: render the map element (tiles + routes + labels) to a PNG Blob.
+// Tile layers are created with crossOrigin so the canvas isn't tainted.
+// ---------------------------------------------------------------------------
+
+function waitForTiles(timeoutMs = 4000) {
+  const { map } = registry;
+  if (!map) return Promise.resolve();
+  const loading = [];
+  map.eachLayer((layer) => {
+    if (layer instanceof L.TileLayer && typeof layer.isLoading === 'function' && layer.isLoading()) {
+      loading.push(new Promise((resolve) => layer.once('load', resolve)));
+    }
+  });
+  return Promise.race([Promise.all(loading), new Promise((r) => setTimeout(r, timeoutMs))]);
+}
+
+/**
+ * Capture the current map view as a PNG Blob.
+ * @param {{ pixelRatio?: number, backgroundColor?: string, hideControls?: boolean }} options
+ */
+export async function captureMapBlob({ pixelRatio = 2, backgroundColor = '#0a0f1a', hideControls = true } = {}) {
+  const { map } = registry;
+  if (!map) throw new Error('Peta belum siap.');
+  await waitForTiles();
+  const container = map.getContainer();
+  const blob = await toBlob(container, {
+    pixelRatio,
+    backgroundColor,
+    cacheBust: false,
+    // Zoom buttons are UI, not part of the figure; keep the attribution.
+    filter: (node) =>
+      !(hideControls && node.classList && node.classList.contains('leaflet-control-zoom')),
+  });
+  if (!blob) throw new Error('Gagal membuat gambar.');
+  return blob;
 }

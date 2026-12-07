@@ -21,6 +21,7 @@ import {
   fitToAllRoutes,
   nextRequestVersion,
   isCurrentRequest,
+  captureMapBlob,
 } from './mapRegistry.js';
 import { fetchOsrmRouteEdges, detectTurnVertices, haversineDistanceKm } from './geo.js';
 import {
@@ -109,6 +110,7 @@ export function graphApp() {
     showEdgeRoadNames: true,
     turnMinSegmentKm: 0.3,
     detectingTurnsRouteId: null,
+    capturingImage: false,
     cleanMode: false,
     mobileViewport: false,
     sidebarOpen: true,
@@ -253,6 +255,7 @@ export function graphApp() {
         '',
         '3. SCREENSHOT LAPORAN BERSIH',
         '   • Pilih [Fokus 1 Rute], [Light (Cetak)], lalu [Clean Mode].',
+        '   • Klik [Unduh PNG] untuk menyimpan, atau [Salin] lalu paste ke laporan.',
         '',
         '4. SALIN NOTASI & BACKUP',
         '   • Salin tabel Markdown/LaTeX atau Export JSON untuk menyimpan data.',
@@ -798,6 +801,61 @@ export function graphApp() {
       flyTo(MEDAN_CENTER, 12);
       this.recomputeAndRender(route.id);
       this.showToast('Contoh rute Medan dimuat');
+    },
+
+    // ---------------------------------------------------------- screenshot
+    screenshotFileName() {
+      const route = this.filterMode === 'single' ? this.activeRoute : null;
+      const label = route ? `${route.shortName}-${route.name}` : 'semua-rute';
+      const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+      return `graphroute-${slug || 'peta'}-${new Date().toISOString().slice(0, 10)}.png`;
+    },
+
+    mapCaptureOptions() {
+      return { pixelRatio: 2, backgroundColor: this.mapStyle === 'light' ? '#ffffff' : '#0a0f1a' };
+    },
+
+    async downloadMapImage() {
+      if (this.capturingImage) return;
+      this.capturingImage = true;
+      try {
+        const blob = await captureMapBlob(this.mapCaptureOptions());
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = this.screenshotFileName();
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        this.showToast('Gambar peta diunduh (PNG)');
+      } catch (err) {
+        console.error(err);
+        this.showToast('Gagal mengambil gambar peta');
+      } finally {
+        this.capturingImage = false;
+      }
+    },
+
+    async copyMapImage() {
+      if (this.capturingImage) return;
+      if (!navigator.clipboard || typeof window.ClipboardItem === 'undefined') {
+        this.showToast('Browser tidak mendukung salin gambar — pakai Unduh PNG');
+        return;
+      }
+      this.capturingImage = true;
+      try {
+        // Pass the Promise straight into ClipboardItem: Safari requires the
+        // clipboard write to start synchronously inside the click handler.
+        const blobPromise = captureMapBlob(this.mapCaptureOptions());
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blobPromise })]);
+        this.showToast('Gambar peta disalin — tinggal paste (Ctrl+V)');
+      } catch (err) {
+        console.error(err);
+        this.showToast('Gagal menyalin gambar — coba Unduh PNG');
+      } finally {
+        this.capturingImage = false;
+      }
     },
 
     // -------------------------------------------------------------- export
