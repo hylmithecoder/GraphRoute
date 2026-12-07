@@ -14,6 +14,16 @@ export function fmt(value, digits = 2) {
   return Number(value).toFixed(digits).replace('.', ',');
 }
 
+/** 1.3245 km -> "1.325" metres, Indonesian thousands separator. */
+export function fmtM(km) {
+  return String(Math.round(km * 1000)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+}
+
+/** "1,32 km (1.320 m)" */
+function kmM(km) {
+  return `${fmt(km)} km (${fmtM(km)} m)`;
+}
+
 function pct(value, digits = 1) {
   return `${fmt(value * 100, digits)}%`;
 }
@@ -204,7 +214,7 @@ export function conclusionSections(allRoutes) {
   // 2. Shortest
   const sRoads = S.roads.length ? ` Rute ini melewati ${listJoin(S.roads)}.` : '';
   const shortestParas = [
-    `${S.label} adalah lintasan terpendek dengan total bobot ${fmt(S.total)} km, terdiri dari ${S.v} simpul dan ${S.e} sisi (rata-rata ${fmt(S.avgEdge)} km per sisi).${sRoads}`,
+    `${S.label} adalah lintasan terpendek dengan total bobot ${fmt(S.total)} km, terdiri dari ${S.v} simpul dan ${S.e} sisi, dengan jarak rata-rata antar-simpul ${fmtM(S.avgEdge)} m.${sRoads}`,
   ];
   if (n > 1) {
     shortestParas.push(
@@ -212,7 +222,7 @@ export function conclusionSections(allRoutes) {
     );
   }
   shortestParas.push(
-    `Sisi terpanjang pada ${S.route.shortName} adalah e${S.longestEdge.index + 1}${S.longestEdge.roadName ? ` (${S.longestEdge.roadName})` : ''} sejauh ${fmt(S.longestEdge.distanceKm)} km atau ${pct(S.longestEdge.distanceKm / S.total)} dari total rute.`
+    `Sisi terpanjang pada ${S.route.shortName} adalah e${S.longestEdge.index + 1}${S.longestEdge.roadName ? ` (${S.longestEdge.roadName})` : ''} sejauh ${kmM(S.longestEdge.distanceKm)} atau ${pct(S.longestEdge.distanceKm / S.total)} dari total rute.`
   );
   sections.push({ title: 'Lintasan Terpendek', paragraphs: shortestParas });
 
@@ -239,7 +249,7 @@ export function conclusionSections(allRoutes) {
   sections.push({
     title: 'Lintasan Terpanjang',
     paragraphs: [
-      `${L.label} adalah lintasan terpanjang dengan total ${fmt(L.total)} km, yaitu ${fmt(L.total / S.total)} kali panjang ${S.route.shortName} (selisih ${fmt(L.total - S.total)} km). Sisi terpanjangnya, e${L.longestEdge.index + 1}${L.longestEdge.roadName ? ` (${L.longestEdge.roadName})` : ''}, sepanjang ${fmt(L.longestEdge.distanceKm)} km menyumbang ${pct(L.longestEdge.distanceKm / L.total)} dari total rute${L.longestEdge.distanceKm / L.total >= 0.35 ? ', sehingga ruas inilah penyebab utama rute ini menjadi panjang' : ''}.`,
+      `${L.label} adalah lintasan terpanjang dengan total ${fmt(L.total)} km, yaitu ${fmt(L.total / S.total)} kali panjang ${S.route.shortName} (selisih ${fmt(L.total - S.total)} km). Sisi terpanjangnya, e${L.longestEdge.index + 1}${L.longestEdge.roadName ? ` (${L.longestEdge.roadName})` : ''}, sepanjang ${kmM(L.longestEdge.distanceKm)} menyumbang ${pct(L.longestEdge.distanceKm / L.total)} dari total rute${L.longestEdge.distanceKm / L.total >= 0.35 ? ', sehingga ruas inilah penyebab utama rute ini menjadi panjang' : ''}.`,
     ],
   });
 
@@ -259,7 +269,10 @@ export function conclusionSections(allRoutes) {
   sections.push({
     title: 'Analisis Sisi',
     paragraphs: [
-      `Dari seluruh graf, sisi terpanjang adalah ${edgeRef(a.globalLongest)} sejauh ${fmt(a.globalLongest.edge.distanceKm)} km, sedangkan sisi terpendek adalah ${edgeRef(a.globalShortest)} sejauh ${fmt(a.globalShortest.edge.distanceKm)} km.`,
+      `Dari seluruh graf, sisi terpanjang adalah ${edgeRef(a.globalLongest)} sejauh ${kmM(a.globalLongest.edge.distanceKm)}, sedangkan sisi terpendek adalah ${edgeRef(a.globalShortest)} sejauh ${kmM(a.globalShortest.edge.distanceKm)}.`,
+      `Jarak antar-simpul (panjang tiap sisi) pada setiap rute: ${a.routes
+        .map((r) => `${r.route.shortName} antara ${fmtM(r.shortestEdge.distanceKm)} m dan ${fmtM(r.longestEdge.distanceKm)} m (rata-rata ${fmtM(r.avgEdge)} m)`)
+        .join('; ')}. Rincian jarak setiap sisi dalam meter ada pada tabel rincian sisi per rute.`,
       a.mostVertices.v === a.fewestVertices.v
         ? `Semua rute memiliki jumlah simpul yang sama (${a.mostVertices.v} simpul), sehingga perbedaan panjang rute sepenuhnya ditentukan oleh bobot tiap sisi, bukan oleh banyaknya belokan.`
         : `Rute dengan simpul terbanyak adalah ${a.mostVertices.route.shortName} (${a.mostVertices.v} simpul), dan yang paling sedikit adalah ${a.fewestVertices.route.shortName} (${a.fewestVertices.v} simpul). ${
