@@ -43,6 +43,26 @@ function listJoin(items) {
   return `${items.slice(0, -1).join(', ')}, dan ${items[items.length - 1]}`;
 }
 
+/** Main street of an edge, or '' when unknown. */
+export function edgeRoad(edge) {
+  const main = (edge.roadName || '').trim();
+  if (main) return main;
+  const first = (edge.roads || []).map((n) => (n || '').trim()).find(Boolean);
+  return first || '';
+}
+
+/** Streets an edge runs through in order ("Jl. A → Jl. B"), or its main street. */
+function edgeRoadPath(edge) {
+  const seq = (edge.roads || []).map((n) => (n || '').trim()).filter(Boolean);
+  return seq.length > 1 ? seq.join(' → ') : edgeRoad(edge);
+}
+
+/** "e3, Jl. Sisingamangaraja" — edge id plus its street when known. */
+function edgeTag(edge, index) {
+  const road = edgeRoad(edge);
+  return `e${index + 1}${road ? `, ${road}` : ''}`;
+}
+
 /** Street names along a route, in travel order, without repeats. */
 export function routeRoads(route) {
   const out = [];
@@ -114,14 +134,21 @@ export function analyzeRoutes(allRoutes) {
     return haversineDistanceKm(v.lat, v.lng, end.lat, end.lng) <= SAME_POINT_KM;
   });
 
-  // Streets used by more than one route.
+  // Streets used by more than one route (with the edges that use them).
   const roadUsers = new Map();
   routes.forEach((r) => {
-    r.roads.forEach((name) => {
-      const key = normaliseRoadName(name);
-      if (!roadUsers.has(key)) roadUsers.set(key, { name, routes: [] });
-      const entry = roadUsers.get(key);
-      if (!entry.routes.includes(r.route.shortName)) entry.routes.push(r.route.shortName);
+    r.route.edges.forEach((edge, i) => {
+      const names = edge.roads && edge.roads.length ? edge.roads : edge.roadName ? [edge.roadName] : [];
+      names.forEach((raw) => {
+        const name = (raw || '').trim();
+        const key = normaliseRoadName(name);
+        if (!key) return;
+        if (!roadUsers.has(key)) roadUsers.set(key, { name, routes: [], edges: [] });
+        const entry = roadUsers.get(key);
+        if (!entry.routes.includes(r.route.shortName)) entry.routes.push(r.route.shortName);
+        const ref = `${r.route.shortName}:e${i + 1}`;
+        if (!entry.edges.includes(ref)) entry.edges.push(ref);
+      });
     });
   });
   const startKey = normaliseRoadName(vertexName(start, 0));
@@ -138,10 +165,17 @@ export function analyzeRoutes(allRoutes) {
       routes.slice(ia + 1).forEach((rb) => {
         rb.route.vertices.slice(1, -1).forEach((vb, jb) => {
           if (haversineDistanceKm(va.lat, va.lng, vb.lat, vb.lng) <= SHARED_VERTEX_KM) {
+            // Streets meeting at this vertex: the edges entering and leaving it on both routes.
+            const meeting = [];
+            [ra.route.edges[ja], ra.route.edges[ja + 1], rb.route.edges[jb], rb.route.edges[jb + 1]].forEach((edge) => {
+              const road = edge ? edgeRoad(edge) : '';
+              if (road && !meeting.some((m) => normaliseRoadName(m) === normaliseRoadName(road))) meeting.push(road);
+            });
             sharedVertices.push({
               a: `${ra.route.shortName}:V${ja + 2}`,
               b: `${rb.route.shortName}:V${jb + 2}`,
               name: vertexName(va, ja + 1),
+              roads: meeting,
             });
           }
         });
@@ -177,8 +211,25 @@ export function analyzeRoutes(allRoutes) {
 }
 
 function edgeRef(item) {
-  const road = (item.edge.roadName || '').trim();
+  const road = edgeRoad(item.edge);
   return `sisi e${item.index + 1} pada ${item.owner.route.shortName}${road ? ` (${road})` : ''}`;
+}
+
+/** "e1 (V1 → V2) melalui Jl. A → Jl. B sejauh 1.230 m" */
+function edgeSentence(edge, index) {
+  const path = edgeRoadPath(edge);
+  const via = path ? `melalui ${path}` : 'melalui jalan tanpa nama';
+  return `e${index + 1} (V${index + 1} → V${index + 2}) ${via} sejauh ${fmtM(edge.distanceKm || 0)} m${edge.fallback ? ' (garis lurus)' : ''}`;
+}
+
+/** One paragraph per route listing every edge with its street name. */
+function edgeStreetSection(a) {
+  return {
+    title: 'Sisi dan Nama Jalan per Rute',
+    paragraphs: a.routes.map(
+      (r) => `${r.label}: ${r.route.edges.map((edge, i) => edgeSentence(edge, i)).join('; ')}. Total ${fmt(r.total)} km.`
+    ),
+  };
 }
 
 /**
@@ -222,7 +273,7 @@ export function conclusionSections(allRoutes) {
     );
   }
   shortestParas.push(
-    `Sisi terpanjang pada ${S.route.shortName} adalah e${S.longestEdge.index + 1}${S.longestEdge.roadName ? ` (${S.longestEdge.roadName})` : ''} sejauh ${kmM(S.longestEdge.distanceKm)} atau ${pct(S.longestEdge.distanceKm / S.total)} dari total rute.`
+    `Sisi terpanjang pada ${S.route.shortName} adalah e${S.longestEdge.index + 1}${edgeRoad(S.longestEdge) ? ` (${edgeRoad(S.longestEdge)})` : ''} sejauh ${kmM(S.longestEdge.distanceKm)} atau ${pct(S.longestEdge.distanceKm / S.total)} dari total rute.`
   );
   sections.push({ title: 'Lintasan Terpendek', paragraphs: shortestParas });
 
@@ -231,6 +282,7 @@ export function conclusionSections(allRoutes) {
       title: 'Catatan',
       paragraphs: ['Hanya satu rute yang memiliki data jarak, sehingga belum ada perbandingan antar-rute. Tambahkan rute alternatif untuk mendapatkan peringkat dan analisis perbandingan.'],
     });
+    sections.push(edgeStreetSection(a));
     return [...sections, ...closingSections(a)];
   }
 
@@ -249,7 +301,7 @@ export function conclusionSections(allRoutes) {
   sections.push({
     title: 'Lintasan Terpanjang',
     paragraphs: [
-      `${L.label} adalah lintasan terpanjang dengan total ${fmt(L.total)} km, yaitu ${fmt(L.total / S.total)} kali panjang ${S.route.shortName} (selisih ${fmt(L.total - S.total)} km). Sisi terpanjangnya, e${L.longestEdge.index + 1}${L.longestEdge.roadName ? ` (${L.longestEdge.roadName})` : ''}, sepanjang ${kmM(L.longestEdge.distanceKm)} menyumbang ${pct(L.longestEdge.distanceKm / L.total)} dari total rute${L.longestEdge.distanceKm / L.total >= 0.35 ? ', sehingga ruas inilah penyebab utama rute ini menjadi panjang' : ''}.`,
+      `${L.label} adalah lintasan terpanjang dengan total ${fmt(L.total)} km, yaitu ${fmt(L.total / S.total)} kali panjang ${S.route.shortName} (selisih ${fmt(L.total - S.total)} km). Sisi terpanjangnya, e${L.longestEdge.index + 1}${edgeRoad(L.longestEdge) ? ` (${edgeRoad(L.longestEdge)})` : ''}, sepanjang ${kmM(L.longestEdge.distanceKm)} menyumbang ${pct(L.longestEdge.distanceKm / L.total)} dari total rute${L.longestEdge.distanceKm / L.total >= 0.35 ? ', sehingga ruas inilah penyebab utama rute ini menjadi panjang' : ''}.`,
     ],
   });
 
@@ -271,8 +323,11 @@ export function conclusionSections(allRoutes) {
     paragraphs: [
       `Dari seluruh graf, sisi terpanjang adalah ${edgeRef(a.globalLongest)} sejauh ${kmM(a.globalLongest.edge.distanceKm)}, sedangkan sisi terpendek adalah ${edgeRef(a.globalShortest)} sejauh ${kmM(a.globalShortest.edge.distanceKm)}.`,
       `Jarak antar-simpul (panjang tiap sisi) pada setiap rute: ${a.routes
-        .map((r) => `${r.route.shortName} antara ${fmtM(r.shortestEdge.distanceKm)} m dan ${fmtM(r.longestEdge.distanceKm)} m (rata-rata ${fmtM(r.avgEdge)} m)`)
-        .join('; ')}. Rincian jarak setiap sisi dalam meter ada pada tabel rincian sisi per rute.`,
+        .map(
+          (r) =>
+            `${r.route.shortName} antara ${fmtM(r.shortestEdge.distanceKm)} m (${edgeTag(r.shortestEdge, r.shortestEdge.index)}) dan ${fmtM(r.longestEdge.distanceKm)} m (${edgeTag(r.longestEdge, r.longestEdge.index)}), rata-rata ${fmtM(r.avgEdge)} m`
+        )
+        .join('; ')}. Rincian setiap sisi beserta nama jalannya ada pada bagian berikutnya.`,
       a.mostVertices.v === a.fewestVertices.v
         ? `Semua rute memiliki jumlah simpul yang sama (${a.mostVertices.v} simpul), sehingga perbedaan panjang rute sepenuhnya ditentukan oleh bobot tiap sisi, bukan oleh banyaknya belokan.`
         : `Rute dengan simpul terbanyak adalah ${a.mostVertices.route.shortName} (${a.mostVertices.v} simpul), dan yang paling sedikit adalah ${a.fewestVertices.route.shortName} (${a.fewestVertices.v} simpul). ${
@@ -284,6 +339,7 @@ export function conclusionSections(allRoutes) {
       }`,
     ],
   });
+  sections.push(edgeStreetSection(a));
 
   // 7. Shared structure
   const sharedParas = [];
@@ -293,11 +349,14 @@ export function conclusionSections(allRoutes) {
     );
   }
   if (a.sharedRoads.length) {
-    const items = a.sharedRoads.slice(0, 6).map((x) => `${x.name} (${x.routes.join(', ')})`);
+    const items = a.sharedRoads.slice(0, 6).map((x) => `${x.name} (${x.edges.join(', ')})`);
     sharedParas.push(`Beberapa ruas jalan dipakai lebih dari satu rute: ${listJoin(items)}. Rute-rute tersebut berada di koridor yang sama pada bagian itu.`);
   }
   if (a.sharedVertices.length) {
-    const items = a.sharedVertices.slice(0, 5).map((x) => `${x.a} = ${x.b} (${x.name})`);
+    const items = a.sharedVertices.slice(0, 5).map((x) => {
+      const roads = x.roads.length === 1 ? `di ${x.roads[0]}` : x.roads.length ? `pertemuan ${listJoin(x.roads)}` : '';
+      return `${x.a} = ${x.b} (${x.name}${roads ? `; ${roads}` : ''})`;
+    });
     sharedParas.push(`Terdapat simpul antara yang berimpit pada rute berbeda: ${listJoin(items)}. Di titik ini rute-rute bercabang atau bertemu kembali.`);
   }
   if (!sharedParas.length) sharedParas.push('Rute-rute tidak berbagi ruas jalan maupun simpul antara, sehingga masing-masing merupakan alternatif yang benar-benar terpisah.');
@@ -330,7 +389,7 @@ function closingSections(a) {
     title: 'Kesimpulan Akhir',
     paragraphs: [
       a.routes.length > 1
-        ? `Berdasarkan bobot jarak, ${S.label} adalah rute paling optimal dengan ${fmt(S.total)} km${a.second ? `, dengan ${a.second.label} (${fmt(a.second.total)} km) sebagai alternatif terbaik berikutnya` : ''}. ${a.longest.label} (${fmt(a.longest.total)} km) adalah pilihan paling tidak efisien. Pemodelan rute sebagai graf berbobot terbukti membantu membandingkan pilihan perjalanan secara objektif dan terukur.`
+        ? `Berdasarkan bobot jarak, ${S.label} adalah rute paling optimal dengan ${fmt(S.total)} km${S.roads.length ? ` melalui ${listJoin(S.roads)}` : ''}${a.second ? `, dengan ${a.second.label} (${fmt(a.second.total)} km) sebagai alternatif terbaik berikutnya` : ''}. ${a.longest.label} (${fmt(a.longest.total)} km) adalah pilihan paling tidak efisien. Pemodelan rute sebagai graf berbobot terbukti membantu membandingkan pilihan perjalanan secara objektif dan terukur.`
         : `${S.label} memiliki total jarak ${fmt(S.total)} km. Pemodelan sebagai graf berbobot memudahkan menghitung dan menjelaskan setiap ruas perjalanan.`,
     ],
   });
