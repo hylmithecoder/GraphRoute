@@ -298,7 +298,10 @@ export function renderRoute(
 
     const mid = polylineMidpoint(latlngs);
     if (!showEdgeLabels) return;
-    const roadName = showEdgeRoadNames ? (edge.roadName || '').trim() : '';
+    // Main street, falling back to the first street in the edge's road sequence.
+    const roadName = showEdgeRoadNames
+      ? (edge.roadName || '').trim() || (edge.roads || []).map((n) => (n || '').trim()).find(Boolean) || ''
+      : '';
     const distanceText = compactEdgeLabels
       ? `e${index + 1}: ${formatMeters(edge.distanceKm)} m${edge.fallback ? ' *' : ''}`
       : `e${index + 1}: ${edge.distanceKm.toFixed(2)} km${edge.fallback ? ' *' : ''}`;
@@ -308,7 +311,7 @@ export function renderRoute(
       latlng: mid.point,
       prev: mid.prev,
       next: mid.next,
-      lines: roadName && !compactEdgeLabels ? [distanceText, roadName] : [distanceText],
+      lines: roadName ? [distanceText, roadName] : [distanceText],
       color: route.color,
     });
   });
