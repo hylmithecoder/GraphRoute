@@ -140,6 +140,10 @@ body {
   color: #0f172a;
   border: 1px solid rgba(15, 23, 42, 0.15);
 }
+.light-map .gr-edge-road {
+  color: #334155;
+  opacity: 1;
+}
 
 /* Clean mode print-friendly map */
 .clean-mode-active .leaflet-control-zoom,

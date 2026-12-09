@@ -898,7 +898,7 @@ export function graphApp() {
           const figure = await withMapFrame(frame.width, frame.height, async () => {
             this.activeRouteId = route.id;
             this.filterMode = 'single';
-            // Road names are in the tables; on the map, "e1: 520 m" keeps it readable.
+            // Edge labels read "e1: 520 m" with the street name underneath.
             this.renderActiveLayers({ compact: true });
             fitToRoute(route, false, 0.25);
             return captureMapJpeg();
